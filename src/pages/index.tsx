@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { formatCurrency, formatPlate, formatTime, isValidPlate, formatTicket } from '@/lib/parking-utils';
 import { printEntryTicket, printEntryTickets } from '@/lib/print';
 import { PendingPrintQueue } from '@/components/parking/PendingPrintQueue';
+import { importarComRecarga } from '@/lib/nova-versao';
 import { useToast } from '@/hooks/use-toast';
 import { dbLogCorrection } from '@/lib/db';
 import { Car, DollarSign, LogIn, LogOut, ParkingCircle, Menu, Clock, Camera, X, Ticket } from 'lucide-react';
@@ -20,15 +21,15 @@ import { Vehicle, ParkingSettings } from '@/types/parking';
 // Telas secundárias carregadas sob demanda (code-splitting) — só baixam
 // quando o operador abre a aba, deixando o dashboard inicial mais leve.
 const HistoryTable = lazy(() =>
-  import('@/components/parking/HistoryTable').then(m => ({ default: m.HistoryTable })));
+  importarComRecarga(() => import('@/components/parking/HistoryTable')).then(m => ({ default: m.HistoryTable })));
 const SettingsPanel = lazy(() =>
-  import('@/components/parking/SettingsPanel').then(m => ({ default: m.SettingsPanel })));
+  importarComRecarga(() => import('@/components/parking/SettingsPanel')).then(m => ({ default: m.SettingsPanel })));
 const ReportsPanel = lazy(() =>
-  import('@/components/parking/ReportsPanel').then(m => ({ default: m.ReportsPanel })));
+  importarComRecarga(() => import('@/components/parking/ReportsPanel')).then(m => ({ default: m.ReportsPanel })));
 const CameraPanel = lazy(() =>
-  import('@/components/parking/CameraPanel').then(m => ({ default: m.CameraPanel })));
+  importarComRecarga(() => import('@/components/parking/CameraPanel')).then(m => ({ default: m.CameraPanel })));
 const PriceModulesPanel = lazy(() =>
-  import('@/components/parking/PriceModulesPanel').then(m => ({ default: m.PriceModulesPanel })));
+  importarComRecarga(() => import('@/components/parking/PriceModulesPanel')).then(m => ({ default: m.PriceModulesPanel })));
 
 interface PlateRead {
   plate: string;

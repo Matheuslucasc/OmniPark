@@ -1,5 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { AlertTriangle, RotateCcw, Eraser } from 'lucide-react';
+import { ehErroDeVersaoAntiga, recarregarParaNovaVersao } from '@/lib/nova-versao';
 
 // Chaves de dados TEMPORÁRIOS deste aparelho (fila de impressão, preferências).
 // Nunca inclui os veículos/configurações do modo local — só o que é seguro apagar.
@@ -20,6 +21,8 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, State> {
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
+    // Versão nova publicada com a aba aberta: recarrega sozinho (uma vez)
+    if (ehErroDeVersaoAntiga(error) && recarregarParaNovaVersao()) return;
     console.error('[OmniPark] Erro na tela:', error, info.componentStack);
   }
 
@@ -40,11 +43,22 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, State> {
         <div className="max-w-md w-full rounded-xl border-2 border-destructive/30 bg-card p-6 space-y-4 text-center">
           <AlertTriangle className="w-10 h-10 mx-auto text-destructive" />
           <div>
-            <h1 className="text-lg font-bold">Algo deu errado nesta tela</h1>
-            <p className="text-sm text-muted-foreground mt-1">
-              Os dados do estacionamento estão seguros. Tente recarregar; se o erro voltar,
-              limpe os dados temporários deste aparelho.
-            </p>
+            {ehErroDeVersaoAntiga(this.state.error) ? (
+              <>
+                <h1 className="text-lg font-bold">Há uma versão nova do sistema</h1>
+                <p className="text-sm text-muted-foreground mt-1">
+                  Clique em Recarregar para usar a versão atualizada. Os dados estão seguros.
+                </p>
+              </>
+            ) : (
+              <>
+                <h1 className="text-lg font-bold">Algo deu errado nesta tela</h1>
+                <p className="text-sm text-muted-foreground mt-1">
+                  Os dados do estacionamento estão seguros. Tente recarregar; se o erro voltar,
+                  limpe os dados temporários deste aparelho.
+                </p>
+              </>
+            )}
           </div>
           <div className="flex flex-col sm:flex-row gap-2">
             <button
