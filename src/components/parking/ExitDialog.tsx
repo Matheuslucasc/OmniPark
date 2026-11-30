@@ -23,6 +23,19 @@ interface ExitDialogProps {
   preSelectedVehicle?: Vehicle | null;
 }
 
+/**
+ * Converte o valor digitado pelo operador em número com centavos.
+ * Aceita "25", "25,50", "25.50", "1.234,56" e "R$ 30". Inválido → null.
+ */
+function parseValorDigitado(texto: string): number | null {
+  let t = texto.replace(/[^\d,.]/g, '');
+  if (!t) return null;
+  if (t.includes(',')) t = t.replace(/\./g, '').replace(',', '.'); // vírgula decimal, ponto de milhar
+  const n = Number(t);
+  if (!Number.isFinite(n) || n < 0) return null;
+  return Math.round(n * 100) / 100; // mantém os centavos (não arredonda para real cheio)
+}
+
 export function ExitDialog({
   open,
   onOpenChange,
@@ -50,6 +63,9 @@ export function ExitDialog({
     const mod = id === 'padrao' ? null : (modules.find(m => m.id === id) ?? null);
     setSelectedModule(mod);
     setLastTariffId(id);
+    // Só quando o OPERADOR troca a tarifa o valor é recalculado (descarta a edição)
+    setValorManual(null);
+    setEditandoValor(false);
   };
 
   // Tick a cada 30s para atualizar duração e preço
@@ -95,12 +111,6 @@ export function ExitDialog({
     }
   }, [open, preSelectedVehicle]);
 
-  // Trocar a tarifa recalcula o valor: descarta a edição manual.
-  useEffect(() => {
-    setValorManual(null);
-    setEditandoValor(false);
-  }, [selectedModule]);
-
   // Ao abrir com um veículo (ou quando os módulos carregam), aplica a última
   // tarifa que o operador usou.
   useEffect(() => {
@@ -116,6 +126,8 @@ export function ExitDialog({
     const v = findVehicle(plate);
     setFoundVehicle(v ?? null);
     setNaoEncontrado(!v);
+    setValorManual(null);
+    setEditandoValor(false);
   };
 
   const handleConfirm = async () => {
@@ -285,19 +297,22 @@ export function ExitDialog({
                       <div className="flex items-center gap-1">
                         <span className="text-lg font-bold text-primary">R$</span>
                         <Input
-                          type="number"
-                          min="0"
-                          step="1"
+                          // texto + teclado numérico: aceita vírgula ("25,50"), que
+                          // o campo do tipo número descartava em silêncio
+                          type="text"
+                          inputMode="decimal"
                           autoFocus
-                          defaultValue={fee}
+                          aria-label="Valor recebido"
+                          defaultValue={String(fee).replace('.', ',')}
+                          onFocus={(e) => e.target.select()}
                           onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
                           onBlur={(e) => {
-                            const n = parseFloat(e.target.value.replace(',', '.'));
-                            // Campo vazio/inválido mantém o valor calculado (não vira R$ 0)
-                            setValorManual(isNaN(n) || n < 0 ? null : Math.round(n));
+                            const n = parseValorDigitado(e.target.value);
+                            // Campo vazio/inválido mantém o valor anterior (não vira R$ 0)
+                            if (n != null) setValorManual(n);
                             setEditandoValor(false);
                           }}
-                          className="w-24 h-10 text-right text-xl font-bold"
+                          className="w-28 h-10 text-right text-xl font-bold"
                         />
                       </div>
                     ) : (
