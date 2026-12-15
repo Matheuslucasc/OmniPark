@@ -13,6 +13,7 @@ import {
 } from '@/lib/parking-utils';
 import { printEntryTicket, printReceipt } from '@/lib/print';
 import { useToast } from '@/hooks/use-toast';
+import { mensagemDeErro } from '@/lib/db';
 import { Moon, Sun, Plus, Pencil, Printer, LogOut, FileText, Car, Info } from 'lucide-react';
 
 interface StaysPanelProps {
@@ -107,8 +108,7 @@ export function StaysPanel({ vehicles, settings, registerEntry, updateStay, onEx
       }
       setAberto(false);
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      toast({ title: 'Não foi possível salvar', description: msg, variant: 'destructive' });
+      toast({ title: 'Não foi possível salvar', description: mensagemDeErro(e), variant: 'destructive' });
     } finally {
       setSalvando(false);
     }

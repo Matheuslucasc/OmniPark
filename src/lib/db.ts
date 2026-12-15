@@ -417,3 +417,34 @@ export async function dbLogCorrection(
   });
   if (error) throw error;
 }
+
+// ── Tempo-limite e mensagens de erro ─────────────────────────────────────────
+
+export class TempoEsgotadoError extends Error {
+  constructor() {
+    super('O servidor não respondeu a tempo. Verifique a internet e tente de novo.');
+    this.name = 'TempoEsgotadoError';
+  }
+}
+
+/** Garante que uma gravação termina (com sucesso ou erro) — nunca fica girando. */
+export function comTempoLimite<T>(promessa: PromiseLike<T>, ms = 25_000): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new TempoEsgotadoError()), ms);
+    Promise.resolve(promessa).then(
+      (v) => { clearTimeout(timer); resolve(v); },
+      (e) => { clearTimeout(timer); reject(e); },
+    );
+  });
+}
+
+/** Mensagem amigável para mostrar ao operador. */
+export function mensagemDeErro(erro: unknown): string {
+  const msg = erro instanceof Error ? erro.message : typeof erro === 'object' && erro && 'message' in erro ? String((erro as { message: unknown }).message) : String(erro);
+  if (/abort|tempo|timeout|não respondeu/i.test(msg)) return 'O servidor não respondeu a tempo. Verifique a internet e tente de novo.';
+  if (/fetch|network|Failed|conex/i.test(msg)) return 'Sem conexão com o servidor. Verifique a internet e tente de novo.';
+  if (/uq_vehicles_plate_parked|duplicate key/i.test(msg)) return 'Esta placa já está no pátio (registrada em outro aparelho).';
+  if (/row-level|permission/i.test(msg)) return 'Sem permissão no banco. Confirme se o seu usuário está aprovado.';
+  return msg;
+}
+

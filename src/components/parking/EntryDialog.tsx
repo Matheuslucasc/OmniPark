@@ -10,6 +10,7 @@ import { formatDateTime, formatCurrency, isValidPlate, formatTicket, nomeEstadia
 import { printEntryTicket } from '@/lib/print';
 import { LogIn, LogOut, Printer, Check, Car, AlertTriangle, Ticket } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
+import { mensagemDeErro } from '@/lib/db';
 
 interface EntryDialogProps {
   open: boolean;
@@ -81,13 +82,7 @@ export function EntryDialog({ open, onOpenChange, onConfirm, lastReadPlate, plat
       console.error('[OmniPark] Erro ao registrar entrada:', msg);
       toast({
         title: "Erro ao registrar entrada",
-        description: /uq_vehicles_plate_parked|duplicate key/i.test(msg)
-          ? 'Esta placa já está no pátio (a entrada acabou de ser registrada em outro aparelho).'
-          : msg.includes('row-level') || msg.includes('permission')
-            ? 'Sem permissão no banco. Confirme se o seu usuário está aprovado.'
-            : /fetch|network|Failed/i.test(msg)
-              ? 'Sem conexão com o servidor. Verifique a internet e tente de novo.'
-              : msg,
+        description: mensagemDeErro(err),
         variant: "destructive",
       });
     } finally {

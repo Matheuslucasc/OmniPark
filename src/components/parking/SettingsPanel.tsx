@@ -9,6 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Save, Building, DollarSign, Clock, FileText, Printer, Moon } from 'lucide-react';
 import { useState, useEffect } from 'react';
 import { useToast } from '@/hooks/use-toast';
+import { mensagemDeErro } from '@/lib/db';
 import { formatCurrency } from '@/lib/parking-utils';
 import { printHtml, buildEntryTicketHtml } from '@/lib/print';
 import { TicketPreview } from './TicketPreview';
@@ -56,9 +57,7 @@ export function SettingsPanel({ settings, onUpdateSettings }: SettingsPanelProps
       console.error('[OmniPark] Erro ao salvar configurações:', msg);
       toast({
         title: "Não foi possível salvar",
-        description: /fetch|network|Failed/i.test(msg)
-          ? 'Sem conexão com o servidor. As alterações continuam na tela: tente salvar de novo.'
-          : `O servidor recusou: ${msg}`,
+        description: `${mensagemDeErro(err)} As alterações continuam na tela.`,
         variant: "destructive",
       });
     } finally {

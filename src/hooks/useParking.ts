@@ -3,7 +3,7 @@ import { useLocalStorage } from './useLocalStorage';
 import { Vehicle, ParkingSettings, ParkingStats, DEFAULT_SETTINGS, HistoryFilters, StayFields, VehiclePatch } from '@/types/parking';
 import { calculateParkingFee, generateId, isToday, normalizePricing } from '@/lib/parking-utils';
 import { hasDB, supabase } from '@/lib/supabase';
-import { rowToVehicle, rowToSettings, SETTINGS_ROW_ID, VehicleAlreadyExitedError, dbFetchVehicles, dbInsertVehicle, dbUpdateVehicleExit, dbUpdateVehicleStay, dbDeleteVehicle, dbFetchSettings, dbUpsertSettings } from '@/lib/db';
+import { rowToVehicle, rowToSettings, SETTINGS_ROW_ID, VehicleAlreadyExitedError, comTempoLimite, dbFetchVehicles, dbInsertVehicle, dbUpdateVehicleExit, dbUpdateVehicleStay, dbDeleteVehicle, dbFetchSettings, dbUpsertSettings } from '@/lib/db';
 
 const VEHICLES_KEY = 'parking_vehicles';
 const SETTINGS_KEY = 'parking_settings';
@@ -194,7 +194,7 @@ export function useParking({ onRemoteEntry }: UseParkingOptions = {}) {
     if (hasDB()) {
       localPlatesRef.current.add(normalized);
       setTimeout(() => localPlatesRef.current.delete(normalized), 30_000);
-      const saved = await dbInsertVehicle(draft);
+      const saved = await comTempoLimite(dbInsertVehicle(draft));
       // Garante o número mesmo se a coluna ainda não existir no banco.
       const withTicket = { ...saved, dailyTicket: saved.dailyTicket ?? dailyTicket };
       setVehicles(prev => upsertById(prev, withTicket));
@@ -208,11 +208,18 @@ export function useParking({ onRemoteEntry }: UseParkingOptions = {}) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vehicles]);
 
-  const registerExit = useCallback(async (vehicleId: string, customPricing?: typeof settings.pricing, overrideAmount?: number, units?: number): Promise<Vehicle | null> => {
+  /**
+   * Registra a saída. `exitTimeIso` permite baixa ATRASADA (ticket esquecido):
+   * a saída fica na data informada — nunca antes da entrada nem no futuro.
+   */
+  const registerExit = useCallback(async (vehicleId: string, customPricing?: typeof settings.pricing, overrideAmount?: number, units?: number, exitTimeIso?: string): Promise<Vehicle | null> => {
     const target = vehicles.find(v => v.id === vehicleId && v.status === 'parked');
     if (!target) throw new VehicleAlreadyExitedError();
 
-    const exitTime = new Date();
+    const exitTime = exitTimeIso ? new Date(exitTimeIso) : new Date();
+    if (Number.isNaN(exitTime.getTime())) throw new Error('Data/hora de saída inválida.');
+    if (exitTime.getTime() > Date.now() + 60_000) throw new Error('A saída não pode ser no futuro.');
+    if (exitTime.getTime() < new Date(target.entryTime).getTime()) throw new Error('A saída não pode ser antes da entrada.');
     // `overrideAmount` = o valor que o operador VIU na tela (calculado ou editado
     // à mão). Gravar exatamente esse valor evita cobrar diferente do informado
     // ao cliente se a hora "virar" entre abrir a tela e confirmar.
@@ -222,7 +229,7 @@ export function useParking({ onRemoteEntry }: UseParkingOptions = {}) {
 
     if (hasDB()) {
       try {
-        const updated = await dbUpdateVehicleExit(vehicleId, exitTime.toISOString(), amountPaid, units);
+        const updated = await comTempoLimite(dbUpdateVehicleExit(vehicleId, exitTime.toISOString(), amountPaid, units));
         setVehicles(prev => prev.map(v => v.id === vehicleId ? updated : v));
         return updated;
       } catch (e) {
@@ -255,7 +262,7 @@ export function useParking({ onRemoteEntry }: UseParkingOptions = {}) {
       if (t > Date.now() + 60_000) throw new Error('A entrada não pode ser no futuro.');
     }
     if (hasDB()) {
-      const updated = await dbUpdateVehicleStay(vehicleId, stay);
+      const updated = await comTempoLimite(dbUpdateVehicleStay(vehicleId, stay));
       setVehicles(prev => prev.map(v => v.id === vehicleId ? updated : v));
       return updated;
     }
@@ -307,7 +314,7 @@ export function useParking({ onRemoteEntry }: UseParkingOptions = {}) {
 
   const deleteVehicle = useCallback(async (vehicleId: string): Promise<void> => {
     if (hasDB()) {
-      await dbDeleteVehicle(vehicleId);
+      await comTempoLimite(dbDeleteVehicle(vehicleId));
     }
     setVehicles(prev => prev.filter(v => v.id !== vehicleId));
     if (!hasDB()) setLocalVehicles(prev => prev.filter(v => v.id !== vehicleId));
@@ -322,7 +329,7 @@ export function useParking({ onRemoteEntry }: UseParkingOptions = {}) {
     const merged = { ...settings, ...newSettings };
     setSettings(merged);
     setLocalSettings(merged);
-    if (hasDB()) await dbUpsertSettings(merged);
+    if (hasDB()) await comTempoLimite(dbUpsertSettings(merged));
   }, [settings, setLocalSettings]);
 
   const updatePricing = useCallback(async (pricing: Partial<typeof settings.pricing>): Promise<void> => {

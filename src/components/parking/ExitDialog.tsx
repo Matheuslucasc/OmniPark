@@ -6,18 +6,19 @@ import { Input } from '@/components/ui/input';
 import { PlateInput } from './PlateInput';
 import { PlateDisplay } from './PlateDisplay';
 import { Vehicle, PricingSettings, ParkingSettings, PriceModule } from '@/types/parking';
-import { formatDateTime, formatDuration, formatCurrency, calculateParkingFee, formatTicket, describePricing, parseValorBR, calcularEstadia, descreverUnidades, nomeEstadia } from '@/lib/parking-utils';
+import { formatDateTime, formatDuration, formatCurrency, calculateParkingFee, formatTicket, describePricing, parseValorBR, calcularEstadia, descreverUnidades, nomeEstadia, paraDatetimeLocal, deDatetimeLocal } from '@/lib/parking-utils';
 import { printHtml, buildExitReceiptHtml, printReceipt } from '@/lib/print';
 import { usePriceModules } from '@/hooks/usePriceModules';
 import { ReceiptPdfButton } from './ReceiptPdfButton';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
 import { useToast } from '@/hooks/use-toast';
+import { mensagemDeErro } from '@/lib/db';
 import { LogOut, Printer, Check, Clock, DollarSign, Search, Tag, Pencil, AlertTriangle, Moon, Sun, FileText } from 'lucide-react';
 
 interface ExitDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onConfirm: (vehicleId: string, customPricing?: PricingSettings, overrideAmount?: number, units?: number) => Promise<Vehicle | null> | Vehicle | null;
+  onConfirm: (vehicleId: string, customPricing?: PricingSettings, overrideAmount?: number, units?: number, exitTime?: string) => Promise<Vehicle | null> | Vehicle | null;
   findVehicle: (plate: string) => Vehicle | undefined;
   pricing: PricingSettings;
   settings: ParkingSettings;
@@ -42,6 +43,9 @@ export function ExitDialog({
   const [naoEncontrado, setNaoEncontrado] = useState(false); // feedback da busca
   const [valorManual, setValorManual] = useState<number | null>(null); // valor editado à mão
   const [editandoValor, setEditandoValor] = useState(false);
+  // Baixa atrasada (ticket esquecido): saída em outra data/hora. Vazio = agora.
+  const [outraSaida, setOutraSaida] = useState(false);
+  const [saidaEm, setSaidaEm] = useState('');
   const { modules, reload: reloadModules } = usePriceModules();
   const { toast } = useToast();
   // Lembra a última tarifa escolhida entre saídas ('padrao' ou id do módulo).
@@ -63,12 +67,21 @@ export function ExitDialog({
     return () => clearInterval(id);
   }, [foundVehicle]);
 
+  // Momento da saída: agora, ou a data/hora informada para baixa atrasada
+  const saidaIso = outraSaida ? deDatetimeLocal(saidaEm) : undefined;
+  const momentoSaida = saidaIso ? new Date(saidaIso) : new Date();
+  const saidaInvalida = outraSaida && (
+    !saidaIso
+    || momentoSaida.getTime() > Date.now() + 60_000
+    || (!!foundVehicle && momentoSaida.getTime() < new Date(foundVehicle.entryTime).getTime())
+  );
+
   // Preço e duração calculados sempre frescos — reagem a qualquer mudança
   const activePricing = selectedModule?.pricing ?? pricing;
   // Pernoite/diária: noites/diárias × valor DESTE veículo (não usa a tabela por hora)
   const estadia = foundVehicle && (foundVehicle.stayType === 'pernoite' || foundVehicle.stayType === 'diaria')
     ? calcularEstadia(
-        foundVehicle.stayType, new Date(foundVehicle.entryTime), new Date(),
+        foundVehicle.stayType, new Date(foundVehicle.entryTime), momentoSaida,
         foundVehicle.unitPrice ?? (foundVehicle.stayType === 'pernoite' ? settings.stays.overnightPrice : settings.stays.dailyPrice),
         settings.stays.cutoff,
       )
@@ -77,11 +90,11 @@ export function ExitDialog({
     ? 0
     : estadia
       ? estadia.total
-      : calculateParkingFee(new Date(foundVehicle.entryTime), new Date(), activePricing);
+      : calculateParkingFee(new Date(foundVehicle.entryTime), momentoSaida, activePricing);
   // Valor a cobrar: o editado à mão, se houver; senão o calculado.
   const fee = valorManual ?? feeCalculado;
   const duration = foundVehicle
-    ? formatDuration(new Date(foundVehicle.entryTime), new Date())
+    ? formatDuration(new Date(foundVehicle.entryTime), momentoSaida)
     : '';
 
   // Libera a busca por placa completa (6+) OU por número de ticket (1 a 4 dígitos).
@@ -106,6 +119,8 @@ export function ExitDialog({
       setNaoEncontrado(false);
       setValorManual(null);
       setEditandoValor(false);
+      setOutraSaida(false);
+      setSaidaEm('');
     }
   }, [open, preSelectedVehicle]);
 
@@ -130,19 +145,21 @@ export function ExitDialog({
 
   const handleConfirm = async () => {
     if (!foundVehicle) return;
+    if (saidaInvalida) {
+      toast({ title: 'Data/hora de saída inválida', description: 'A saída precisa ser depois da entrada e não pode ser no futuro.', variant: 'destructive' });
+      return;
+    }
     setSubmitting(true);
     try {
       // Grava exatamente o valor exibido ao operador (calculado ou editado).
-      const exited = await onConfirm(foundVehicle.id, estadia ? undefined : selectedModule?.pricing, fee, estadia?.unidades);
+      const exited = await onConfirm(foundVehicle.id, estadia ? undefined : selectedModule?.pricing, fee, estadia?.unidades, saidaIso);
       if (exited) setExitedVehicle(exited);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       console.error('[OmniPark] Erro ao registrar saída:', msg);
       toast({
         title: 'Não foi possível registrar a saída',
-        description: /fetch|network|Failed/i.test(msg)
-          ? 'Sem conexão com o servidor. Verifique a internet e tente de novo.'
-          : msg,
+        description: mensagemDeErro(err),
         variant: 'destructive',
       });
     } finally {
@@ -243,6 +260,39 @@ export function ExitDialog({
                     </div>
                   </div>
                 </div>
+
+                {/* ── Baixa atrasada: saída em outra data/hora ── */}
+                {!outraSaida ? (
+                  <button
+                    type="button"
+                    className="text-xs text-primary underline underline-offset-2"
+                    onClick={() => { setOutraSaida(true); setSaidaEm(paraDatetimeLocal(new Date())); }}
+                  >
+                    Saiu em outra data/hora? (baixa de ticket esquecido)
+                  </button>
+                ) : (
+                  <div className="space-y-1 p-3 rounded-lg border bg-secondary/40">
+                    <label htmlFor="exit-when" className="text-sm font-medium block">Saída em</label>
+                    <div className="flex gap-2">
+                      <Input
+                        id="exit-when"
+                        type="datetime-local"
+                        value={saidaEm}
+                        min={paraDatetimeLocal(foundVehicle.entryTime)}
+                        max={paraDatetimeLocal(new Date())}
+                        onChange={(e) => setSaidaEm(e.target.value)}
+                      />
+                      <Button type="button" variant="ghost" size="sm" onClick={() => { setOutraSaida(false); setSaidaEm(''); }}>
+                        Agora
+                      </Button>
+                    </div>
+                    <p className={saidaInvalida ? 'text-xs text-destructive' : 'text-xs text-muted-foreground'}>
+                      {saidaInvalida
+                        ? 'A saída precisa ser depois da entrada e não pode ser no futuro.'
+                        : `Cobrança calculada até ${formatDateTime(momentoSaida)}. A saída entra no relatório desse dia.`}
+                    </p>
+                  </div>
+                )}
 
                 {estadia && foundVehicle ? (
                   <div className="p-3 rounded-xl border-2 border-primary/30 bg-primary/5 text-sm space-y-1">
@@ -363,7 +413,7 @@ export function ExitDialog({
                   >
                     Cancelar
                   </Button>
-                  <Button className="flex-1" onClick={handleConfirm} disabled={submitting}>
+                  <Button className="flex-1" onClick={handleConfirm} disabled={submitting || saidaInvalida}>
                     <LogOut className="w-4 h-4 mr-2" />
                     {submitting ? 'Registrando…' : 'Confirmar Saída'}
                   </Button>
