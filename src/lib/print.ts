@@ -21,6 +21,48 @@ const contrastCss: Record<PrintContrast, string> = {
   extra:  'font-weight: 900; -webkit-text-stroke: 0.6px #000;',
 };
 
+/**
+ * Celular/tablet: os navegadores móveis (Chrome Android, Safari iOS) ignoram o
+ * print() de um iframe escondido — clicar em imprimir não fazia nada.
+ */
+export function ehCelular(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent;
+  return /Android|iPhone|iPad|iPod|Mobile/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+}
+
+/**
+ * No celular, abre o ticket/recibo numa aba própria que chama a impressão do
+ * aparelho (dá para imprimir, salvar em PDF ou compartilhar). A aba tem botões
+ * "Imprimir" e "Fechar" caso a janela de impressão não abra sozinha.
+ * Retorna false se o navegador bloquear a aba nova.
+ */
+function imprimirEmNovaAba(fullHtml: string): boolean {
+  const barra = `
+  <style>
+    @media screen {
+      html { background: #e5e7eb; }
+      body { margin: 0 auto !important; padding: 12px; background: #fff; box-shadow: 0 1px 6px rgba(0,0,0,.2); }
+      .omni-barra { position: sticky; top: 0; display: flex; gap: 8px; padding: 8px 0 12px; background: #fff; }
+      .omni-barra button { flex: 1; font: 700 16px Arial, sans-serif; padding: 12px; border-radius: 8px; border: 2px solid #000; background: #fff; }
+      .omni-barra button.principal { background: #000; color: #fff !important; }
+    }
+    @media print { .omni-barra { display: none !important; } }
+  </style>`;
+  const script = `<script>
+    function imprimir() { try { window.print(); } catch (e) {} }
+    window.addEventListener('load', function () { setTimeout(imprimir, 400); });
+  </script>`;
+  const doc = fullHtml
+    .replace('</head>', `<meta name="viewport" content="width=device-width, initial-scale=1" />${barra}</head>`)
+    .replace('<body>', `<body><div class="omni-barra"><button class="principal" onclick="imprimir()">Imprimir</button><button onclick="window.close(); history.back();">Fechar</button></div>`)
+    .replace('</body>', `${script}</body>`);
+  const url = URL.createObjectURL(new Blob([doc], { type: 'text/html;charset=utf-8' }));
+  const aba = window.open(url, '_blank');
+  setTimeout(() => URL.revokeObjectURL(url), 5 * 60_000);
+  return !!aba;
+}
+
 export function printHtml(html: string, printSettings: PrintSettings): void {
   const { paperSize, fontSize } = printSettings;
   const contrast = printSettings.contrast ?? 'forte';
@@ -65,7 +107,10 @@ export function printHtml(html: string, printSettings: PrintSettings): void {
 <body>${html}</body>
 </html>`;
 
-  // Usa iframe invisível para não abrir nova aba.
+  // Celular: aba própria (o print() de iframe escondido não funciona lá)
+  if (ehCelular() && imprimirEmNovaAba(fullHtml)) return;
+
+  // Computador: iframe invisível para não abrir nova aba.
   // IMPORTANTE: o iframe precisa ter a LARGURA REAL do papel. Se ficar com 1px,
   // o Chrome renderiza o conteúdo espremido e a impressora recebe um job em
   // branco (o papel é cortado mas nada é escrito). Mantemos visualmente oculto
