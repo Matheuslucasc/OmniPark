@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { PlateInput } from './PlateInput';
 import { StayFieldsForm, precoPadrao } from './StayFieldsForm';
+import { ReceiptPdfButton } from './ReceiptPdfButton';
 import {
   calcularEstadia, descreverUnidades, formatCurrency, formatDateTime, formatPlate,
   formatTicket, isValidPlate, nomeEstadia, paraDatetimeLocal, deDatetimeLocal,
@@ -204,6 +205,7 @@ export function StaysPanel({ vehicles, settings, registerEntry, updateStay, onEx
                 <div className="flex gap-1">
                   <Button variant="outline" size="sm" onClick={() => printReceipt(v, settings, 'termica')}><FileText className="w-3.5 h-3.5 mr-1" />Recibo</Button>
                   <Button variant="outline" size="sm" onClick={() => printReceipt(v, settings, 'a4')}>A4</Button>
+                  <ReceiptPdfButton vehicle={v} settings={settings} />
                 </div>
               </div>
             ))}

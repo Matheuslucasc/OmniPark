@@ -9,6 +9,7 @@ import { Vehicle, PricingSettings, ParkingSettings, PriceModule } from '@/types/
 import { formatDateTime, formatDuration, formatCurrency, calculateParkingFee, formatTicket, describePricing, parseValorBR, calcularEstadia, descreverUnidades, nomeEstadia } from '@/lib/parking-utils';
 import { printHtml, buildExitReceiptHtml, printReceipt } from '@/lib/print';
 import { usePriceModules } from '@/hooks/usePriceModules';
+import { ReceiptPdfButton } from './ReceiptPdfButton';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
 import { useToast } from '@/hooks/use-toast';
 import { LogOut, Printer, Check, Clock, DollarSign, Search, Tag, Pencil, AlertTriangle, Moon, Sun, FileText } from 'lucide-react';
@@ -397,9 +398,10 @@ export function ExitDialog({
                 <FileText className="w-4 h-4 mr-1.5" />
                 Recibo
               </Button>
-              <Button variant="outline" className="shrink-0" onClick={() => printReceipt(exitedVehicle, settings, 'a4')} title="Recibo em folha A4 (ou salvar em PDF)">
+              <Button variant="outline" className="shrink-0" onClick={() => printReceipt(exitedVehicle, settings, 'a4')} title="Recibo em folha A4">
                 A4
               </Button>
+              <ReceiptPdfButton vehicle={exitedVehicle} settings={settings} size="default" className="shrink-0" />
             </div>
             <div className="flex gap-2">
               <Button variant="outline" className="flex-1" onClick={handlePrint}>

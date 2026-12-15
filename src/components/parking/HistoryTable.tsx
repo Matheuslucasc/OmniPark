@@ -2,6 +2,7 @@ import { useState, useMemo } from 'react';
 import { Vehicle, ParkingSettings } from '@/types/parking';
 import { formatDateTime, formatDuration, formatCurrency, formatPlate, formatTicket } from '@/lib/parking-utils';
 import { printHtml, buildExitReceiptHtml, printReceipt } from '@/lib/print';
+import { ReceiptPdfButton } from './ReceiptPdfButton';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Calendar } from '@/components/ui/calendar';
@@ -221,10 +222,11 @@ export function HistoryTable({ getHistory, onDelete, settings }: HistoryTablePro
                         size="sm"
                         className="px-2 text-xs"
                         onClick={() => printReceipt(vehicle, settings, 'a4')}
-                        title="Recibo em folha A4 (ou salvar em PDF)"
+                        title="Recibo em folha A4"
                       >
                         A4
                       </Button>
+                      <ReceiptPdfButton vehicle={vehicle} settings={settings} variant="ghost" iconOnly />
                       {confirmDeleteId === vehicle.id ? (
                         <>
                           <Button

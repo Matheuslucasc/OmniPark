@@ -47,7 +47,8 @@ function imprimirEmNovaAba(fullHtml: string): boolean {
       .omni-barra button { flex: 1; font: 700 16px Arial, sans-serif; padding: 12px; border-radius: 8px; border: 2px solid #000; background: #fff; }
       .omni-barra button.principal { background: #000; color: #fff !important; }
     }
-    @media print { .omni-barra { display: none !important; } }
+      .omni-barra-dica { font: 12px Arial, sans-serif; margin: 0 0 10px; color: #333 !important; }
+    @media print { .omni-barra, .omni-barra-dica { display: none !important; } }
   </style>`;
   const script = `<script>
     function imprimir() { try { window.print(); } catch (e) {} }
@@ -55,7 +56,7 @@ function imprimirEmNovaAba(fullHtml: string): boolean {
   </script>`;
   const doc = fullHtml
     .replace('</head>', `<meta name="viewport" content="width=device-width, initial-scale=1" />${barra}</head>`)
-    .replace('<body>', `<body><div class="omni-barra"><button class="principal" onclick="imprimir()">Imprimir</button><button onclick="window.close(); history.back();">Fechar</button></div>`)
+    .replace('<body>', `<body><div class="omni-barra"><button class="principal" onclick="imprimir()">Imprimir</button><button onclick="window.close(); history.back();">Fechar</button></div><p class="omni-barra-dica">Para enviar ao cliente, volte ao sistema e use o botão <b>PDF</b> (compartilhar daqui envia só um link).</p>`)
     .replace('</body>', `${script}</body>`);
   const url = URL.createObjectURL(new Blob([doc], { type: 'text/html;charset=utf-8' }));
   const aba = window.open(url, '_blank');
@@ -276,22 +277,40 @@ export function printEntryTickets(vs: Vehicle[], s: ParkingSettings): void {
  * Recibo de pagamento: para empresas/clientes que precisam comprovar a despesa.
  * Funciona para qualquer saída; em pernoite/diária detalha noites/diárias.
  */
-export function buildReceiptHtml(v: Vehicle, s: ParkingSettings, formato: 'termica' | 'a4'): string {
+/** Conteúdo do recibo (o mesmo no papel e no PDF). */
+export function dadosRecibo(v: Vehicle, s: ParkingSettings) {
   const total = v.amountPaid ?? 0;
-  const entrada = formatDateTime(v.entryTime);
-  const saida = v.exitTime ? formatDateTime(v.exitTime) : '';
   const especial = v.stayType === 'pernoite' || v.stayType === 'diaria';
   const unidades = especial
     ? (v.units ?? (v.exitTime ? contarUnidades(v.stayType!, new Date(v.entryTime), new Date(v.exitTime), s.stays.cutoff) : 1))
     : 0;
-  const referente = especial
-    ? `${descreverUnidades(v.stayType, unidades)} de estacionamento (${nomeEstadia(v.stayType).toLowerCase()})`
-    : 'estacionamento de veículo';
-  const numero = formatTicket(v.dailyTicket);
-  const pagador = v.customerName?.trim()
-    ? `${esc(v.customerName)}${v.customerDoc ? `, CPF/CNPJ ${esc(v.customerDoc)}` : ''}`
+  return {
+    total,
+    totalTexto: formatCurrency(total),
+    extenso: valorPorExtenso(total),
+    entrada: formatDateTime(v.entryTime),
+    saida: v.exitTime ? formatDateTime(v.exitTime) : '',
+    especial,
+    unidades,
+    estadiaTexto: especial ? `${descreverUnidades(v.stayType, unidades)} × ${formatCurrency(v.unitPrice ?? 0)}` : '',
+    referente: especial
+      ? `${descreverUnidades(v.stayType, unidades)} de estacionamento (${nomeEstadia(v.stayType).toLowerCase()})`
+      : 'estacionamento de veículo',
+    numero: formatTicket(v.dailyTicket),
+    cliente: v.customerName?.trim() || '',
+    documento: v.customerDoc?.trim() || '',
+    placa: formatPlate(v.plate),
+    data: new Intl.DateTimeFormat('pt-BR', { dateStyle: 'long' }).format(v.exitTime ? new Date(v.exitTime) : new Date()),
+  };
+}
+
+export function buildReceiptHtml(v: Vehicle, s: ParkingSettings, formato: 'termica' | 'a4'): string {
+  const r = dadosRecibo(v, s);
+  const { total, entrada, saida, especial, unidades, referente, numero } = r;
+  const pagador = r.cliente
+    ? `${esc(r.cliente)}${r.documento ? `, CPF/CNPJ ${esc(r.documento)}` : ''}`
     : '______________________________';
-  const cidadeData = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'long' }).format(v.exitTime ? new Date(v.exitTime) : new Date());
+  const cidadeData = r.data;
   const a4 = formato === 'a4';
   const estilo = a4 ? 'font-size:12pt;line-height:1.6' : '';
   return `
