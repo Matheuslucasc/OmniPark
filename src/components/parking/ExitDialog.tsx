@@ -6,34 +6,21 @@ import { Input } from '@/components/ui/input';
 import { PlateInput } from './PlateInput';
 import { PlateDisplay } from './PlateDisplay';
 import { Vehicle, PricingSettings, ParkingSettings, PriceModule } from '@/types/parking';
-import { formatDateTime, formatDuration, formatCurrency, calculateParkingFee, formatTicket, describePricing } from '@/lib/parking-utils';
-import { printHtml, buildExitReceiptHtml } from '@/lib/print';
+import { formatDateTime, formatDuration, formatCurrency, calculateParkingFee, formatTicket, describePricing, parseValorBR, calcularEstadia, descreverUnidades, nomeEstadia } from '@/lib/parking-utils';
+import { printHtml, buildExitReceiptHtml, printReceipt } from '@/lib/print';
 import { usePriceModules } from '@/hooks/usePriceModules';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
 import { useToast } from '@/hooks/use-toast';
-import { LogOut, Printer, Check, Clock, DollarSign, Search, Tag, Pencil, AlertTriangle } from 'lucide-react';
+import { LogOut, Printer, Check, Clock, DollarSign, Search, Tag, Pencil, AlertTriangle, Moon, Sun, FileText } from 'lucide-react';
 
 interface ExitDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onConfirm: (vehicleId: string, customPricing?: PricingSettings, overrideAmount?: number) => Promise<Vehicle | null> | Vehicle | null;
+  onConfirm: (vehicleId: string, customPricing?: PricingSettings, overrideAmount?: number, units?: number) => Promise<Vehicle | null> | Vehicle | null;
   findVehicle: (plate: string) => Vehicle | undefined;
   pricing: PricingSettings;
   settings: ParkingSettings;
   preSelectedVehicle?: Vehicle | null;
-}
-
-/**
- * Converte o valor digitado pelo operador em número com centavos.
- * Aceita "25", "25,50", "25.50", "1.234,56" e "R$ 30". Inválido → null.
- */
-function parseValorDigitado(texto: string): number | null {
-  let t = texto.replace(/[^\d,.]/g, '');
-  if (!t) return null;
-  if (t.includes(',')) t = t.replace(/\./g, '').replace(',', '.'); // vírgula decimal, ponto de milhar
-  const n = Number(t);
-  if (!Number.isFinite(n) || n < 0) return null;
-  return Math.round(n * 100) / 100; // mantém os centavos (não arredonda para real cheio)
 }
 
 export function ExitDialog({
@@ -77,9 +64,19 @@ export function ExitDialog({
 
   // Preço e duração calculados sempre frescos — reagem a qualquer mudança
   const activePricing = selectedModule?.pricing ?? pricing;
-  const feeCalculado = foundVehicle
-    ? calculateParkingFee(new Date(foundVehicle.entryTime), new Date(), activePricing)
-    : 0;
+  // Pernoite/diária: noites/diárias × valor DESTE veículo (não usa a tabela por hora)
+  const estadia = foundVehicle && (foundVehicle.stayType === 'pernoite' || foundVehicle.stayType === 'diaria')
+    ? calcularEstadia(
+        foundVehicle.stayType, new Date(foundVehicle.entryTime), new Date(),
+        foundVehicle.unitPrice ?? (foundVehicle.stayType === 'pernoite' ? settings.stays.overnightPrice : settings.stays.dailyPrice),
+        settings.stays.cutoff,
+      )
+    : null;
+  const feeCalculado = !foundVehicle
+    ? 0
+    : estadia
+      ? estadia.total
+      : calculateParkingFee(new Date(foundVehicle.entryTime), new Date(), activePricing);
   // Valor a cobrar: o editado à mão, se houver; senão o calculado.
   const fee = valorManual ?? feeCalculado;
   const duration = foundVehicle
@@ -135,7 +132,7 @@ export function ExitDialog({
     setSubmitting(true);
     try {
       // Grava exatamente o valor exibido ao operador (calculado ou editado).
-      const exited = await onConfirm(foundVehicle.id, selectedModule?.pricing, fee);
+      const exited = await onConfirm(foundVehicle.id, estadia ? undefined : selectedModule?.pricing, fee, estadia?.unidades);
       if (exited) setExitedVehicle(exited);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -246,6 +243,21 @@ export function ExitDialog({
                   </div>
                 </div>
 
+                {estadia && foundVehicle ? (
+                  <div className="p-3 rounded-xl border-2 border-primary/30 bg-primary/5 text-sm space-y-1">
+                    <div className="flex items-center gap-2 font-semibold">
+                      {foundVehicle.stayType === 'pernoite' ? <Moon className="w-4 h-4 text-primary" /> : <Sun className="w-4 h-4 text-primary" />}
+                      {nomeEstadia(foundVehicle.stayType)}
+                      {foundVehicle.customerName && <span className="font-normal text-muted-foreground">· {foundVehicle.customerName}</span>}
+                    </div>
+                    <div className="text-muted-foreground">
+                      <strong className="text-foreground">{descreverUnidades(foundVehicle.stayType, estadia.unidades)}</strong>
+                      {' × '}{formatCurrency(foundVehicle.unitPrice ?? 0)}
+                      {' = '}<strong className="text-foreground">{formatCurrency(estadia.total)}</strong>
+                    </div>
+                  </div>
+                ) : (
+                <>
                 {/* ── Seletor de tabela de preços ── */}
                 <div>
                   <label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground flex items-center gap-1.5 mb-2">
@@ -274,6 +286,9 @@ export function ExitDialog({
                     })}
                   </div>
                 </div>
+
+                </>
+                )}
 
                 {/* ── Valor a cobrar (com opção de editar) ── */}
                 <div className="p-4 bg-primary/10 rounded-xl border-2 border-primary/20">
@@ -307,7 +322,7 @@ export function ExitDialog({
                           onFocus={(e) => e.target.select()}
                           onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
                           onBlur={(e) => {
-                            const n = parseValorDigitado(e.target.value);
+                            const n = parseValorBR(e.target.value);
                             // Campo vazio/inválido mantém o valor anterior (não vira R$ 0)
                             if (n != null) setValorManual(n);
                             setEditandoValor(false);
@@ -376,6 +391,15 @@ export function ExitDialog({
                   {formatCurrency(exitedVehicle.amountPaid || 0)}
                 </span>
               </div>
+            </div>
+            <div className="flex gap-2">
+              <Button variant="outline" className="flex-1" onClick={() => printReceipt(exitedVehicle, settings, 'termica')} title="Recibo para empresa (térmica)">
+                <FileText className="w-4 h-4 mr-1.5" />
+                Recibo
+              </Button>
+              <Button variant="outline" className="shrink-0" onClick={() => printReceipt(exitedVehicle, settings, 'a4')} title="Recibo em folha A4 (ou salvar em PDF)">
+                A4
+              </Button>
             </div>
             <div className="flex gap-2">
               <Button variant="outline" className="flex-1" onClick={handlePrint}>

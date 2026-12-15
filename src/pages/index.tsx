@@ -16,7 +16,7 @@ import { importarComRecarga } from '@/lib/nova-versao';
 import { useToast } from '@/hooks/use-toast';
 import { dbLogCorrection } from '@/lib/db';
 import { Car, DollarSign, LogIn, LogOut, ParkingCircle, Menu, Clock, Camera, X, Ticket } from 'lucide-react';
-import { Vehicle, ParkingSettings } from '@/types/parking';
+import { Vehicle, ParkingSettings, StayFields } from '@/types/parking';
 
 // Telas secundárias carregadas sob demanda (code-splitting) — só baixam
 // quando o operador abre a aba, deixando o dashboard inicial mais leve.
@@ -30,6 +30,8 @@ const CameraPanel = lazy(() =>
   importarComRecarga(() => import('@/components/parking/CameraPanel')).then(m => ({ default: m.CameraPanel })));
 const PriceModulesPanel = lazy(() =>
   importarComRecarga(() => import('@/components/parking/PriceModulesPanel')).then(m => ({ default: m.PriceModulesPanel })));
+const StaysPanel = lazy(() =>
+  importarComRecarga(() => import('@/components/parking/StaysPanel')).then(m => ({ default: m.StaysPanel })));
 
 interface PlateRead {
   plate: string;
@@ -46,6 +48,7 @@ const pageTitles: Record<string, string> = {
   exit:      'Registrar Saída',
   reports:   'Relatórios',
   history:   'Histórico',
+  pernoites: 'Pernoites e Diárias',
   tarifas:   'Tarifas Especiais',
   cameras:   'Câmeras',
   settings:  'Configurações',
@@ -86,8 +89,8 @@ const Index = () => {
   };
 
   // Registra a entrada e, se veio da câmera, grava a correção (OCR x confirmado).
-  const registerEntryWithLog = async (plate: string, vehicleName?: string) => {
-    const vehicle = await registerEntry(plate, vehicleName);
+  const registerEntryWithLog = async (plate: string, vehicleName?: string, stay?: StayFields) => {
+    const vehicle = await registerEntry(plate, vehicleName, stay);
     if (ocrPlate) {
       dbLogCorrection(ocrPlate, vehicle.plate, plateImageUrl, readCameraId)
         .catch(e => console.error('[OmniPark] Falha ao registrar correção:', e));
@@ -168,6 +171,7 @@ const Index = () => {
     updateSettings,
     updatePricing,
     deleteVehicle,
+    updateStay,
   } = useParking({ onRemoteEntry: handleRemoteEntry });
   settingsRef.current = settings;
 
@@ -218,7 +222,9 @@ const Index = () => {
               <StatCard
                 title="Estacionados"
                 value={stats.occupiedSpots}
-                subtitle={`de ${settings.totalSpots} vagas`}
+                subtitle={stats.parkedStays > 0
+                  ? `de ${settings.totalSpots} vagas · ${stats.parkedStays} pernoite/diária`
+                  : `de ${settings.totalSpots} vagas`}
                 icon={Car}
                 variant="primary"
               />
@@ -437,6 +443,17 @@ const Index = () => {
 
       case 'history':
         return <HistoryTable getHistory={getHistory} onDelete={deleteVehicle} settings={settings} />;
+
+      case 'pernoites':
+        return (
+          <StaysPanel
+            vehicles={vehicles}
+            settings={settings}
+            registerEntry={registerEntryWithLog}
+            updateStay={updateStay}
+            onExit={handleVehicleExit}
+          />
+        );
 
       case 'tarifas':
         return <PriceModulesPanel defaultPricing={settings.pricing} />;

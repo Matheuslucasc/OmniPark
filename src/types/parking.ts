@@ -1,4 +1,19 @@
-export interface Vehicle {
+/**
+ * Tipo de estadia: 'normal' = tabela por hora/tarifa (padrão);
+ * 'pernoite' = cobra por noite; 'diaria' = cobra por dia (ex.: comércio local).
+ */
+export type StayType = 'normal' | 'pernoite' | 'diaria';
+
+/** Dados de uma estadia especial (pernoite/diária), definidos por veículo. */
+export interface StayFields {
+  stayType: StayType;
+  unitPrice?: number;     // valor por noite (pernoite) ou por dia (diária) DESTE veículo
+  customerName?: string;  // cliente/empresa (vai no recibo)
+  customerDoc?: string;   // CPF/CNPJ (vai no recibo)
+  notes?: string;
+}
+
+export interface Vehicle extends Partial<StayFields> {
   id: string;
   plate: string;
   vehicleName?: string; // Nome/modelo do veículo (opcional)
@@ -7,6 +22,14 @@ export interface Vehicle {
   amountPaid?: number;
   status: 'parked' | 'exited';
   dailyTicket?: number; // nº sequencial do dia (001, 002...), zera a cada dia
+  units?: number;       // noites/diárias cobradas (gravado na saída)
+}
+
+/** Padrões de pernoite/diária (cada veículo pode ter o próprio valor). */
+export interface StaySettings {
+  overnightPrice: number; // valor padrão por noite
+  dailyPrice: number;     // valor padrão por diária
+  cutoff: string;         // horário de virada "HH:MM" (padrão 00:00)
 }
 
 /** 'hourly' = cobrança por hora (padrão) · 'fixed' = valor fixo por veículo (eventos) */
@@ -53,6 +76,7 @@ export interface ParkingSettings {
   parkingCNPJ: string;
   ticketObservation: string;
   pricing: PricingSettings;
+  stays: StaySettings;
   print: PrintSettings;
 }
 
@@ -66,6 +90,8 @@ export interface ParkingStats {
   todayEntriesParked: number;
   /** Saídas registradas hoje (base do faturamento do dia). */
   todayExits: number;
+  /** Veículos no pátio em pernoite/diária (já contam nas vagas ocupadas). */
+  parkedStays: number;
 }
 
 export interface HistoryFilters {
@@ -114,6 +140,11 @@ export const DEFAULT_SETTINGS: ParkingSettings = {
     additionalHourPrice: 5,
     dailyMaxPrice: 50,
     roundUpMinutes: 10,
+  },
+  stays: {
+    overnightPrice: 40,
+    dailyPrice: 30,
+    cutoff: '00:00',
   },
   print: {
     paperSize: 'thermal80',

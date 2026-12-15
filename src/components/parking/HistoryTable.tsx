@@ -1,7 +1,7 @@
 import { useState, useMemo } from 'react';
 import { Vehicle, ParkingSettings } from '@/types/parking';
 import { formatDateTime, formatDuration, formatCurrency, formatPlate, formatTicket } from '@/lib/parking-utils';
-import { printHtml, buildExitReceiptHtml } from '@/lib/print';
+import { printHtml, buildExitReceiptHtml, printReceipt } from '@/lib/print';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Calendar } from '@/components/ui/calendar';
@@ -207,6 +207,23 @@ export function HistoryTable({ getHistory, onDelete, settings }: HistoryTablePro
                         title="Reimprimir comprovante"
                       >
                         <Printer className="h-4 w-4" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => printReceipt(vehicle, settings, 'termica')}
+                        title="Recibo para empresa (térmica)"
+                      >
+                        <FileText className="h-4 w-4" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="px-2 text-xs"
+                        onClick={() => printReceipt(vehicle, settings, 'a4')}
+                        title="Recibo em folha A4 (ou salvar em PDF)"
+                      >
+                        A4
                       </Button>
                       {confirmDeleteId === vehicle.id ? (
                         <>

@@ -1,9 +1,9 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useLocalStorage } from './useLocalStorage';
-import { Vehicle, ParkingSettings, ParkingStats, DEFAULT_SETTINGS, HistoryFilters } from '@/types/parking';
+import { Vehicle, ParkingSettings, ParkingStats, DEFAULT_SETTINGS, HistoryFilters, StayFields } from '@/types/parking';
 import { calculateParkingFee, generateId, isToday, normalizePricing } from '@/lib/parking-utils';
 import { hasDB, supabase } from '@/lib/supabase';
-import { rowToVehicle, rowToSettings, SETTINGS_ROW_ID, VehicleAlreadyExitedError, dbFetchVehicles, dbInsertVehicle, dbUpdateVehicleExit, dbDeleteVehicle, dbFetchSettings, dbUpsertSettings } from '@/lib/db';
+import { rowToVehicle, rowToSettings, SETTINGS_ROW_ID, VehicleAlreadyExitedError, dbFetchVehicles, dbInsertVehicle, dbUpdateVehicleExit, dbUpdateVehicleStay, dbDeleteVehicle, dbFetchSettings, dbUpsertSettings } from '@/lib/db';
 
 const VEHICLES_KEY = 'parking_vehicles';
 const SETTINGS_KEY = 'parking_settings';
@@ -28,6 +28,7 @@ export function useParking({ onRemoteEntry }: UseParkingOptions = {}) {
     ...localSettings,
     print: { ...DEFAULT_SETTINGS.print, ...(localSettings?.print ?? {}) },
     pricing: normalizePricing(localSettings?.pricing, DEFAULT_SETTINGS.pricing),
+    stays: { ...DEFAULT_SETTINGS.stays, ...(localSettings?.stays ?? {}) },
   };
 
   // Live state (mirrors DB or localStorage)
@@ -150,6 +151,7 @@ export function useParking({ onRemoteEntry }: UseParkingOptions = {}) {
       todayEntries: todayEntered.length,
       todayEntriesParked: todayEntered.filter(v => v.status === 'parked').length,
       todayExits: todayExited.length,
+      parkedStays: parkedVehicles.filter(v => v.stayType === 'pernoite' || v.stayType === 'diaria').length,
     };
   }, [vehicles, parkedVehicles, settings.totalSpots]);
 
@@ -162,7 +164,7 @@ export function useParking({ onRemoteEntry }: UseParkingOptions = {}) {
 
   // ── Actions ──────────────────────────────────────────────────────────────────
 
-  const registerEntry = useCallback(async (plate: string, vehicleName?: string): Promise<Vehicle> => {
+  const registerEntry = useCallback(async (plate: string, vehicleName?: string, stay?: StayFields): Promise<Vehicle> => {
     const normalized = plate.toUpperCase().replace(/[^A-Z0-9]/g, '');
     // Número sequencial do dia: maior número de hoje + 1 (zera à meia-noite).
     // Usa o máximo (e não a contagem) para não colidir se algum registro do dia
@@ -177,6 +179,7 @@ export function useParking({ onRemoteEntry }: UseParkingOptions = {}) {
       entryTime:   new Date().toISOString(),
       status:      'parked',
       dailyTicket,
+      ...(stay && stay.stayType !== 'normal' ? stay : {}),
     };
 
     if (hasDB()) {
@@ -196,7 +199,7 @@ export function useParking({ onRemoteEntry }: UseParkingOptions = {}) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vehicles]);
 
-  const registerExit = useCallback(async (vehicleId: string, customPricing?: typeof settings.pricing, overrideAmount?: number): Promise<Vehicle | null> => {
+  const registerExit = useCallback(async (vehicleId: string, customPricing?: typeof settings.pricing, overrideAmount?: number, units?: number): Promise<Vehicle | null> => {
     const target = vehicles.find(v => v.id === vehicleId && v.status === 'parked');
     if (!target) throw new VehicleAlreadyExitedError();
 
@@ -210,7 +213,7 @@ export function useParking({ onRemoteEntry }: UseParkingOptions = {}) {
 
     if (hasDB()) {
       try {
-        const updated = await dbUpdateVehicleExit(vehicleId, exitTime.toISOString(), amountPaid);
+        const updated = await dbUpdateVehicleExit(vehicleId, exitTime.toISOString(), amountPaid, units);
         setVehicles(prev => prev.map(v => v.id === vehicleId ? updated : v));
         return updated;
       } catch (e) {
@@ -225,12 +228,28 @@ export function useParking({ onRemoteEntry }: UseParkingOptions = {}) {
       exitTime:   exitTime.toISOString(),
       amountPaid,
       status:     'exited',
+      ...(units != null ? { units } : {}),
     };
     syncVehicleLocally(vehicles.map(v => v.id === vehicleId ? exited : v));
     return exited;
   // syncVehicleLocally é estável; deps intencionalmente limitadas.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vehicles, settings.pricing]);
+
+  /** Transforma um veículo do pátio em pernoite/diária, ou edita valor/cliente. */
+  const updateStay = useCallback(async (vehicleId: string, stay: Partial<StayFields>): Promise<Vehicle> => {
+    const target = vehicles.find(v => v.id === vehicleId && v.status === 'parked');
+    if (!target) throw new VehicleAlreadyExitedError();
+    if (hasDB()) {
+      const updated = await dbUpdateVehicleStay(vehicleId, stay);
+      setVehicles(prev => prev.map(v => v.id === vehicleId ? updated : v));
+      return updated;
+    }
+    const updated: Vehicle = { ...target, ...stay };
+    syncVehicleLocally(vehicles.map(v => v.id === vehicleId ? updated : v));
+    return updated;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vehicles]);
 
   const findVehicleByPlate = useCallback((termo: string): Vehicle | undefined => {
     const normalized = termo.toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -309,5 +328,6 @@ export function useParking({ onRemoteEntry }: UseParkingOptions = {}) {
     updateSettings,
     updatePricing,
     deleteVehicle,
+    updateStay,
   };
 }

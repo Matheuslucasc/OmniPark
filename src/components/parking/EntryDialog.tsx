@@ -4,8 +4,9 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { PlateInput } from './PlateInput';
 import { PlateDisplay } from './PlateDisplay';
-import { Vehicle, ParkingSettings } from '@/types/parking';
-import { formatDateTime, formatCurrency, isValidPlate, formatTicket } from '@/lib/parking-utils';
+import { Vehicle, ParkingSettings, StayFields } from '@/types/parking';
+import { StayFieldsForm } from './StayFieldsForm';
+import { formatDateTime, formatCurrency, isValidPlate, formatTicket, nomeEstadia } from '@/lib/parking-utils';
 import { printEntryTicket } from '@/lib/print';
 import { LogIn, LogOut, Printer, Check, Car, AlertTriangle, Ticket } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
@@ -13,7 +14,7 @@ import { useToast } from '@/hooks/use-toast';
 interface EntryDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onConfirm: (plate: string, vehicleName?: string) => Promise<Vehicle> | Vehicle;
+  onConfirm: (plate: string, vehicleName?: string, stay?: StayFields) => Promise<Vehicle> | Vehicle;
   lastReadPlate?: string;
   plateImageUrl?: string;
   settings: ParkingSettings;
@@ -26,6 +27,8 @@ interface EntryDialogProps {
 export function EntryDialog({ open, onOpenChange, onConfirm, lastReadPlate, plateImageUrl, settings, findVehicleByPlate, onRegisterExit, autoConfirm }: EntryDialogProps) {
   const [plate, setPlate] = useState(lastReadPlate || '');
   const [vehicleName, setVehicleName] = useState('');
+  // Tipo de estadia: normal (padrão), pernoite ou diária — com valor deste veículo
+  const [stay, setStay] = useState<StayFields>({ stayType: 'normal' });
   const [confirmedVehicle, setConfirmedVehicle] = useState<Vehicle | null>(null);
   const [alreadyParked, setAlreadyParked] = useState<Vehicle | null>(null);
   const { toast } = useToast();
@@ -63,7 +66,7 @@ export function EntryDialog({ open, onOpenChange, onConfirm, lastReadPlate, plat
 
     setSubmitting(true);
     try {
-      const vehicle = await onConfirm(placa, vehicleName);
+      const vehicle = await onConfirm(placa, vehicleName, stay.stayType === 'normal' ? undefined : stay);
       setConfirmedVehicle(vehicle);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -100,6 +103,7 @@ export function EntryDialog({ open, onOpenChange, onConfirm, lastReadPlate, plat
   const handleClose = () => {
     setPlate('');
     setVehicleName('');
+    setStay({ stayType: 'normal' });
     setConfirmedVehicle(null);
     setAlreadyParked(null);
     onOpenChange(false);
@@ -107,7 +111,7 @@ export function EntryDialog({ open, onOpenChange, onConfirm, lastReadPlate, plat
 
   return (
     <Dialog open={open} onOpenChange={handleClose}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="sm:max-w-md max-h-[92vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <LogIn className="w-5 h-5 text-success" />
@@ -177,6 +181,11 @@ export function EntryDialog({ open, onOpenChange, onConfirm, lastReadPlate, plat
               />
             </div>
 
+            <div>
+              <label className="text-sm font-medium mb-2 block">Tipo de estadia</label>
+              <StayFieldsForm value={stay} onChange={setStay} defaults={settings.stays} />
+            </div>
+
             {lastReadPlate && plate !== lastReadPlate && (
               <Button
                 variant="outline"
@@ -187,7 +196,7 @@ export function EntryDialog({ open, onOpenChange, onConfirm, lastReadPlate, plat
               </Button>
             )}
 
-            {isFixed && (
+            {isFixed && stay.stayType === 'normal' && (
               <div className="flex items-center justify-between gap-2 p-3 rounded-lg border-2 border-primary/20 bg-primary/5 text-sm">
                 <span className="flex items-center gap-2 text-muted-foreground">
                   <Ticket className="w-4 h-4 text-primary" />
@@ -221,7 +230,14 @@ export function EntryDialog({ open, onOpenChange, onConfirm, lastReadPlate, plat
 
             <div className="text-sm text-muted-foreground">
               Entrada: {formatDateTime(confirmedVehicle.entryTime)}
-              {isFixed && (
+              {(confirmedVehicle.stayType === 'pernoite' || confirmedVehicle.stayType === 'diaria') ? (
+                <div className="mt-1">
+                  {nomeEstadia(confirmedVehicle.stayType)}:{' '}
+                  <strong className="text-foreground">
+                    {formatCurrency(confirmedVehicle.unitPrice ?? 0)} por {confirmedVehicle.stayType === 'pernoite' ? 'noite' : 'dia'}
+                  </strong>
+                </div>
+              ) : isFixed && (
                 <div className="mt-1">
                   Valor a pagar na saída: <strong className="text-foreground">{formatCurrency(settings.pricing.fixedPrice)}</strong>
                 </div>

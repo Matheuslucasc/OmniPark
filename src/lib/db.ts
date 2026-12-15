@@ -1,5 +1,6 @@
 import { supabase } from './supabase';
-import type { Vehicle, ParkingSettings, PricingSettings, CameraConfig } from '@/types/parking';
+import type { Vehicle, ParkingSettings, PricingSettings, CameraConfig, StayFields, StayType } from '@/types/parking';
+import { DEFAULT_SETTINGS } from '@/types/parking';
 
 // ── Helpers de tarifa (comuns a parking_settings e price_modules) ─────────────
 
@@ -28,21 +29,33 @@ function pricingToRow(p: PricingSettings) {
 }
 
 /**
- * Se a migração das colunas charge_mode/fixed_price ainda não rodou no Supabase,
- * o PostgREST recusa o payload. Nesse caso tentamos de novo sem elas para não
- * quebrar o resto do salvamento (o modo fixo fica só neste dispositivo).
+ * Grava tolerando colunas que ainda não existem no banco (migração do
+ * schema.sql não rodada): remove a coluna que o PostgREST recusou e tenta de
+ * novo. Só para colunas OPCIONAIS — as de pernoite/diária num veículo especial
+ * nunca são descartadas (geram erro claro, para não cobrar errado).
  */
-function isMissingChargeColumn(error: { code?: string; message?: string } | null): boolean {
-  if (!error) return false;
-  return error.code === 'PGRST204' && /charge_mode|fixed_price/.test(error.message ?? '');
+async function gravarComColunasOpcionais<T>(
+  payload: Record<string, unknown>,
+  opcionais: string[],
+  gravar: (body: Record<string, unknown>) => PromiseLike<{ data: T | null; error: { code?: string; message?: string } | null }>,
+): Promise<{ data: T | null; error: { code?: string; message?: string } | null }> {
+  let body = { ...payload };
+  for (let tentativa = 0; tentativa < 8; tentativa++) {
+    const res = await gravar(body);
+    const coluna = res.error?.code === 'PGRST204' ? /'([a-z_]+)' column/.exec(res.error.message ?? '')?.[1] : undefined;
+    if (!coluna || !(coluna in body)) return res;
+    if (!opcionais.includes(coluna)) {
+      return { data: null, error: { code: 'MIGRACAO', message: `Falta rodar no Supabase a migração do schema.sql (coluna ${coluna}).` } };
+    }
+    console.warn(`[OmniPark] Coluna ${coluna} não existe no banco — rode a migração do schema.sql.`);
+    const { [coluna]: _removida, ...resto } = body;
+    void _removida;
+    body = resto;
+  }
+  return gravar(body);
 }
 
-function withoutChargeColumns<T extends Record<string, unknown>>(payload: T) {
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const { charge_mode, fixed_price, ...rest } = payload;
-  console.warn('[OmniPark] Colunas charge_mode/fixed_price não existem no banco — rode a migração do schema.sql.');
-  return rest;
-}
+const COLUNAS_OPCIONAIS_CONFIG = ['charge_mode', 'fixed_price', 'overnight_price', 'daily_price', 'stay_cutoff'];
 
 // ── Mapeamento banco (snake_case) → app (camelCase) ──────────────────────────
 
@@ -56,7 +69,24 @@ export function rowToVehicle(row: Record<string, unknown>): Vehicle {
     amountPaid:  row.amount_paid != null ? Number(row.amount_paid) : undefined,
     status:      row.status as 'parked' | 'exited',
     dailyTicket: row.daily_ticket != null ? Number(row.daily_ticket) : undefined,
+    stayType:     (row.stay_type === 'pernoite' || row.stay_type === 'diaria') ? row.stay_type as StayType : 'normal',
+    unitPrice:    row.unit_price != null ? Number(row.unit_price) : undefined,
+    customerName: (row.customer_name as string | null) ?? undefined,
+    customerDoc:  (row.customer_doc as string | null) ?? undefined,
+    notes:        (row.notes as string | null) ?? undefined,
+    units:        row.units != null ? Number(row.units) : undefined,
   };
+}
+
+/** Campos de pernoite/diária no formato do banco. */
+function stayToRow(s: Partial<StayFields>): Record<string, unknown> {
+  const row: Record<string, unknown> = {};
+  if (s.stayType !== undefined)     row.stay_type     = s.stayType;
+  if (s.unitPrice !== undefined)    row.unit_price    = s.unitPrice;
+  if (s.customerName !== undefined) row.customer_name = s.customerName?.trim() || null;
+  if (s.customerDoc !== undefined)  row.customer_doc  = s.customerDoc?.trim() || null;
+  if (s.notes !== undefined)        row.notes         = s.notes?.trim() || null;
+  return row;
 }
 
 // ── Vehicles ─────────────────────────────────────────────────────────────────
@@ -98,41 +128,51 @@ export async function dbInsertVehicle(
   vehicle: Omit<Vehicle, 'id'>
 ): Promise<Vehicle> {
   if (!supabase) throw new Error('Supabase não configurado');
-  const base = {
+  const payload: Record<string, unknown> = {
     plate:        vehicle.plate,
     vehicle_name: vehicle.vehicleName ?? null,
     entry_time:   vehicle.entryTime,
     status:       vehicle.status,
+    daily_ticket: vehicle.dailyTicket ?? null,
+    // Só manda campos de pernoite/diária quando a estadia é especial: a entrada
+    // normal continua funcionando mesmo antes da migração do banco.
+    ...(vehicle.stayType && vehicle.stayType !== 'normal' ? stayToRow(vehicle) : {}),
   };
-  let res = await supabase
-    .from('vehicles')
-    .insert({ ...base, daily_ticket: vehicle.dailyTicket ?? null })
-    .select()
-    .single();
-  // Se a coluna daily_ticket ainda não foi criada no banco, insere sem ela
-  // (a entrada nunca deve falhar por causa desse recurso opcional).
-  if (res.error && /daily_ticket/.test(res.error.message)) {
-    res = await supabase.from('vehicles').insert(base).select().single();
-  }
+  const res = await gravarComColunasOpcionais<Record<string, unknown>>(
+    payload, ['daily_ticket'],
+    (body) => supabase!.from('vehicles').insert(body).select().single(),
+  );
   if (res.error) throw res.error;
-  return rowToVehicle(res.data);
+  return rowToVehicle(res.data!);
 }
 
 export async function dbUpdateVehicleExit(
   id: string,
   exitTime: string,
-  amountPaid: number
+  amountPaid: number,
+  units?: number,
 ): Promise<Vehicle> {
   if (!supabase) throw new Error('Supabase não configurado');
   // Só atualiza se ainda estiver no pátio: se dois aparelhos derem saída no
   // mesmo carro ao mesmo tempo, o segundo não sobrescreve horário/valor.
-  const { data, error } = await supabase
-    .from('vehicles')
-    .update({ exit_time: exitTime, amount_paid: amountPaid, status: 'exited' })
-    .eq('id', id)
-    .eq('status', 'parked')
-    .select()
-    .maybeSingle();
+  const payload: Record<string, unknown> = { exit_time: exitTime, amount_paid: amountPaid, status: 'exited' };
+  if (units != null) payload.units = units;
+  const { data, error } = await gravarComColunasOpcionais<Record<string, unknown>>(
+    payload, ['units'],
+    (body) => supabase!.from('vehicles').update(body).eq('id', id).eq('status', 'parked').select().maybeSingle(),
+  );
+  if (error) throw error;
+  if (!data) throw new VehicleAlreadyExitedError();
+  return rowToVehicle(data);
+}
+
+/** Define/edita os dados de pernoite/diária de um veículo no pátio. */
+export async function dbUpdateVehicleStay(id: string, stay: Partial<StayFields>): Promise<Vehicle> {
+  if (!supabase) throw new Error('Supabase não configurado');
+  const { data, error } = await gravarComColunasOpcionais<Record<string, unknown>>(
+    stayToRow(stay), [],
+    (body) => supabase!.from('vehicles').update(body).eq('id', id).eq('status', 'parked').select().maybeSingle(),
+  );
   if (error) throw error;
   if (!data) throw new VehicleAlreadyExitedError();
   return rowToVehicle(data);
@@ -183,13 +223,11 @@ export async function dbUpsertModule(m: PriceModule): Promise<PriceModule> {
       ? client.from('price_modules').insert(body).select().single()
       : client.from('price_modules').update(body).eq('id', Number(m.id)).select().single();
   };
-  let { data, error } = await write(payload);
-  if (isMissingChargeColumn(error)) {
-    ({ data, error } = await write(withoutChargeColumns(payload)));
-    if (!error && data) return { ...rowToModule(data), pricing: m.pricing };
-  }
+  const { data, error } = await gravarComColunasOpcionais<Record<string, unknown>>(
+    payload, COLUNAS_OPCIONAIS_CONFIG, (body) => write(body),
+  );
   if (error) throw error;
-  return rowToModule(data);
+  return rowToModule(data!);
 }
 
 export async function dbDeleteModule(id: string): Promise<void> {
@@ -209,6 +247,11 @@ export function rowToSettings(row: Record<string, unknown>): ParkingSettings {
     parkingCNPJ:       (row.parking_cnpj as string) ?? '',
     ticketObservation: (row.ticket_observation as string) ?? '',
     pricing:           rowToPricing(row),
+    stays: {
+      overnightPrice: row.overnight_price != null ? Number(row.overnight_price) : DEFAULT_SETTINGS.stays.overnightPrice,
+      dailyPrice:     row.daily_price     != null ? Number(row.daily_price)     : DEFAULT_SETTINGS.stays.dailyPrice,
+      cutoff:         /^\d{2}:\d{2}$/.test(String(row.stay_cutoff ?? '')) ? String(row.stay_cutoff) : DEFAULT_SETTINGS.stays.cutoff,
+    },
     // print é device-specific, não vem do banco
     print: { paperSize: 'thermal80', fontSize: 12, printerName: '' },
   };
@@ -245,12 +288,14 @@ export async function dbUpsertSettings(s: ParkingSettings): Promise<void> {
     parking_cnpj:       s.parkingCNPJ,
     ticket_observation: s.ticketObservation,
     ...pricingToRow(s.pricing),
+    overnight_price:    s.stays.overnightPrice,
+    daily_price:        s.stays.dailyPrice,
+    stay_cutoff:        s.stays.cutoff,
   };
-  const upsert = (body: Record<string, unknown>) =>
-    supabase!.from('parking_settings').upsert(body, { onConflict: 'id' });
-
-  let { error } = await upsert(payload);
-  if (isMissingChargeColumn(error)) ({ error } = await upsert(withoutChargeColumns(payload)));
+  const { error } = await gravarComColunasOpcionais(
+    payload, COLUNAS_OPCIONAIS_CONFIG,
+    (body) => supabase!.from('parking_settings').upsert(body, { onConflict: 'id' }),
+  );
   if (error) throw error;
 }
 

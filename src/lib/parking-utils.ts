@@ -1,4 +1,4 @@
-import { PricingSettings } from '@/types/parking';
+import { PricingSettings, StayType } from '@/types/parking';
 
 export function generateId(): string {
   return `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
@@ -147,4 +147,113 @@ export function formatTime(date: Date | string): string {
   return new Intl.DateTimeFormat('pt-BR', {
     timeStyle: 'short',
   }).format(d);
+}
+
+// ── Pernoite e diária ─────────────────────────────────────────────────────────
+
+/**
+ * Quantas vezes a estadia passou pelo horário de virada (padrão 00:00).
+ * Ex.: entra seg 20h, sai qua 9h com virada 00:00 → passou 2 vezes.
+ */
+export function contarViradas(entrada: Date, saida: Date, corte = '00:00'): number {
+  const [h, m] = corte.split(':').map(n => parseInt(n, 10));
+  const hora = Number.isFinite(h) ? h : 0;
+  const minuto = Number.isFinite(m) ? m : 0;
+  const virada = new Date(entrada);
+  virada.setHours(hora, minuto, 0, 0);
+  if (virada.getTime() <= entrada.getTime()) virada.setDate(virada.getDate() + 1);
+  let n = 0;
+  while (virada.getTime() <= saida.getTime()) {
+    n++;
+    virada.setDate(virada.getDate() + 1);
+  }
+  return n;
+}
+
+/**
+ * Unidades cobradas numa estadia especial:
+ * - pernoite: 1 noite a cada virada (mínimo 1);
+ * - diária: 1 por dia de calendário em que ficou no pátio (viradas + 1).
+ */
+export function contarUnidades(tipo: StayType, entrada: Date, saida: Date, corte = '00:00'): number {
+  const viradas = contarViradas(entrada, saida, corte);
+  return tipo === 'diaria' ? viradas + 1 : Math.max(1, viradas);
+}
+
+/** Valor de uma estadia especial: unidades × valor unitário do veículo. */
+export function calcularEstadia(
+  tipo: StayType, entrada: Date, saida: Date, valorUnitario: number, corte = '00:00',
+): { unidades: number; total: number } {
+  const unidades = contarUnidades(tipo, entrada, saida, corte);
+  return { unidades, total: Math.round(unidades * (valorUnitario || 0) * 100) / 100 };
+}
+
+export function nomeEstadia(tipo?: StayType): string {
+  return tipo === 'pernoite' ? 'Pernoite' : tipo === 'diaria' ? 'Diária' : 'Normal';
+}
+
+/** "1 noite", "3 noites", "1 diária", "2 diárias". */
+export function descreverUnidades(tipo: StayType | undefined, n: number): string {
+  if (tipo === 'diaria') return `${n} ${n === 1 ? 'diária' : 'diárias'}`;
+  return `${n} ${n === 1 ? 'noite' : 'noites'}`;
+}
+
+const UNIDADES = ['', 'um', 'dois', 'três', 'quatro', 'cinco', 'seis', 'sete', 'oito', 'nove'];
+const DEZ_A_DEZENOVE = ['dez', 'onze', 'doze', 'treze', 'quatorze', 'quinze', 'dezesseis', 'dezessete', 'dezoito', 'dezenove'];
+const DEZENAS = ['', '', 'vinte', 'trinta', 'quarenta', 'cinquenta', 'sessenta', 'setenta', 'oitenta', 'noventa'];
+const CENTENAS = ['', 'cento', 'duzentos', 'trezentos', 'quatrocentos', 'quinhentos', 'seiscentos', 'setecentos', 'oitocentos', 'novecentos'];
+
+function ate999(n: number): string {
+  if (n === 0) return '';
+  if (n === 100) return 'cem';
+  const c = Math.floor(n / 100), r = n % 100, d = Math.floor(r / 10), u = r % 10;
+  const partes: string[] = [];
+  if (c) partes.push(CENTENAS[c]);
+  if (r >= 10 && r < 20) partes.push(DEZ_A_DEZENOVE[r - 10]);
+  else {
+    if (d) partes.push(DEZENAS[d]);
+    if (u) partes.push(UNIDADES[u]);
+  }
+  return partes.join(' e ');
+}
+
+function inteiroPorExtenso(n: number): string {
+  if (n === 0) return 'zero';
+  const milhoes = Math.floor(n / 1_000_000), milhares = Math.floor((n % 1_000_000) / 1000), resto = n % 1000;
+  const grupos: string[] = [];
+  if (milhoes) grupos.push(`${ate999(milhoes)} ${milhoes === 1 ? 'milhão' : 'milhões'}`);
+  if (milhares) grupos.push(milhares === 1 ? 'mil' : `${ate999(milhares)} mil`);
+  if (resto) grupos.push(ate999(resto));
+  // "mil e cinco", "mil e duzentos", mas "mil duzentos e cinquenta"
+  if (grupos.length > 1 && resto && (resto < 100 || resto % 100 === 0)) {
+    const ultimo = grupos.pop()!;
+    return `${grupos.join(' ')} e ${ultimo}`;
+  }
+  return grupos.join(' ');
+}
+
+/** Valor em reais por extenso, para recibos. Ex.: 25.5 → "vinte e cinco reais e cinquenta centavos". */
+export function valorPorExtenso(valor: number): string {
+  const centavosTotais = Math.round(Math.max(0, valor) * 100);
+  const reais = Math.floor(centavosTotais / 100), centavos = centavosTotais % 100;
+  const partes: string[] = [];
+  if (reais > 0 || centavos === 0) {
+    const sufixo = reais === 1 ? 'real' : (reais >= 1_000_000 && reais % 1_000_000 === 0 ? 'de reais' : 'reais');
+    partes.push(`${inteiroPorExtenso(reais)} ${sufixo}`);
+  }
+  if (centavos > 0) partes.push(`${inteiroPorExtenso(centavos)} ${centavos === 1 ? 'centavo' : 'centavos'}`);
+  return partes.join(' e ');
+}
+
+/**
+ * Converte o valor digitado pelo operador em número com centavos.
+ * Aceita "25", "25,50", "25.50", "1.234,56" e "R$ 30". Inválido → null.
+ */
+export function parseValorBR(texto: string): number | null {
+  let t = texto.replace(/[^\d,.]/g, '');
+  if (!t) return null;
+  if (t.includes(',')) t = t.replace(/\./g, '').replace(',', '.'); // vírgula decimal, ponto de milhar
+  const n = Number(t);
+  if (!Number.isFinite(n) || n < 0) return null;
+  return Math.round(n * 100) / 100; // mantém os centavos (não arredonda para real cheio)
 }

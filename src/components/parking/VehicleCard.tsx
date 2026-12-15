@@ -1,6 +1,6 @@
 import { Vehicle } from '@/types/parking';
-import { formatDateTime, formatDuration, formatPlate, formatTicket } from '@/lib/parking-utils';
-import { Clock, LogOut, Printer, Car } from 'lucide-react';
+import { formatDateTime, formatDuration, formatPlate, formatTicket, nomeEstadia } from '@/lib/parking-utils';
+import { Clock, LogOut, Printer, Car, Moon, Sun } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
@@ -76,7 +76,16 @@ export function VehicleCard({ vehicle, onExit, onPrint, compact = false }: Vehic
           {vehicle.status === 'parked' ? 'Estacionado' : 'Saiu'}
         </div>
       </div>
-      
+      {(vehicle.stayType === 'pernoite' || vehicle.stayType === 'diaria') && (
+        <div className="-mt-1 mb-3 flex flex-wrap items-center gap-2 text-sm">
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary text-primary-foreground text-xs font-semibold">
+            {vehicle.stayType === 'pernoite' ? <Moon className="w-3 h-3" /> : <Sun className="w-3 h-3" />}
+            {nomeEstadia(vehicle.stayType)}
+          </span>
+          {vehicle.customerName && <span className="text-muted-foreground truncate">{vehicle.customerName}</span>}
+        </div>
+      )}
+
       <div className="space-y-2 text-sm">
         <div className="flex justify-between">
           <span className="text-muted-foreground">Entrada:</span>

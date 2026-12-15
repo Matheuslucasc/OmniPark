@@ -6,7 +6,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Textarea } from '@/components/ui/textarea';
 import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Save, Building, DollarSign, Clock, FileText, Printer } from 'lucide-react';
+import { Save, Building, DollarSign, Clock, FileText, Printer, Moon } from 'lucide-react';
 import { useState, useEffect } from 'react';
 import { useToast } from '@/hooks/use-toast';
 import { formatCurrency } from '@/lib/parking-utils';
@@ -246,6 +246,64 @@ export function SettingsPanel({ settings, onUpdateSettings }: SettingsPanelProps
             </div>
           </div>
           )}
+        </CardContent>
+      </Card>
+
+      {/* Pernoite e diária: valores PADRÃO (cada veículo pode ter o seu) */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Moon className="w-5 h-5" />
+            Pernoite e Diária
+          </CardTitle>
+          <CardDescription>
+            Valores sugeridos ao registrar. Cada veículo pode ter um valor diferente na aba Pernoites.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="grid gap-4 md:grid-cols-3">
+            <div className="space-y-2">
+              <Label htmlFor="overnightPrice">Valor por noite (R$)</Label>
+              <Input
+                id="overnightPrice"
+                type="number"
+                min={0}
+                step={0.5}
+                value={localSettings.stays.overnightPrice}
+                onChange={(e) => editar(s => ({ ...s, stays: { ...s.stays, overnightPrice: parseFloat(e.target.value) || 0 } }))}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="dailyPrice">Valor por diária (R$)</Label>
+              <Input
+                id="dailyPrice"
+                type="number"
+                min={0}
+                step={0.5}
+                value={localSettings.stays.dailyPrice}
+                onChange={(e) => editar(s => ({ ...s, stays: { ...s.stays, dailyPrice: parseFloat(e.target.value) || 0 } }))}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="stayCutoff">Horário de virada</Label>
+              <Input
+                id="stayCutoff"
+                type="time"
+                value={localSettings.stays.cutoff}
+                onChange={(e) => editar(s => ({ ...s, stays: { ...s.stays, cutoff: e.target.value || '00:00' } }))}
+              />
+            </div>
+          </div>
+          <div className="p-3 bg-secondary rounded-lg text-sm space-y-1 text-muted-foreground">
+            <p>
+              <strong className="text-foreground">Pernoite:</strong> conta 1 noite a cada {localSettings.stays.cutoff} que o
+              carro passa no pátio (mínimo 1). Ex.: entra 20h de segunda e sai 9h de quarta = 2 noites.
+            </p>
+            <p>
+              <strong className="text-foreground">Diária:</strong> conta 1 por dia em que o carro ficou no pátio.
+              Ex.: comércio das 8h às 18h = 1 diária; entra hoje e sai amanhã = 2 diárias.
+            </p>
+          </div>
         </CardContent>
       </Card>
 

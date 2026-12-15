@@ -376,6 +376,9 @@ export function ReportsPanel({ vehicles }: ReportsPanelProps) {
 
   const bestDay = stats.days.reduce<DayStat | null>((b, d) => (d.revenue > (b?.revenue ?? 0) ? d : b), null);
   const activeDays = stats.days.filter(d => d.vehicles > 0).length;
+  const especiaisMes = stats.exited
+    .filter(v => v.stayType === 'pernoite' || v.stayType === 'diaria')
+    .reduce((acc, v) => ({ qtd: acc.qtd + 1, total: acc.total + (v.amountPaid || 0) }), { qtd: 0, total: 0 });
 
   const dayData: ColumnDatum[] = stats.days.map(d => ({
     key: String(d.day),
@@ -486,6 +489,13 @@ export function ReportsPanel({ vehicles }: ReportsPanelProps) {
             <span>
               Média por dia com movimento:{' '}
               <strong className="text-foreground">{formatCurrency(stats.revenue / activeDays)}</strong>
+            </span>
+          )}
+          {especiaisMes.qtd > 0 && (
+            <span>
+              Pernoites/diárias:{' '}
+              <strong className="text-foreground">{formatCurrency(especiaisMes.total)}</strong>
+              {' '}({especiaisMes.qtd} {especiaisMes.qtd === 1 ? 'veículo' : 'veículos'})
             </span>
           )}
         </div>

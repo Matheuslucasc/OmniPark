@@ -1,5 +1,5 @@
 import type { PrintSettings, PaperSize, PrintContrast, Vehicle, ParkingSettings } from '@/types/parking';
-import { formatDateTime, formatTicket } from '@/lib/parking-utils';
+import { formatDateTime, formatTicket, formatPlate, formatCurrency, valorPorExtenso, descreverUnidades, nomeEstadia, contarUnidades } from '@/lib/parking-utils';
 
 const paperCss: Record<PaperSize, string> = {
   a4:         '@page { size: A4; margin: 15mm; }',
@@ -133,6 +133,9 @@ export interface EntryTicketData {
   ticketObservation?: string;
   /** Quando definido (modo valor fixo), imprime o valor a pagar na saída. */
   fixedPrice?: number;
+  /** Pernoite/diária: ex. "PERNOITE · R$ 40,00 por noite" e o cliente. */
+  stayLine?: string;
+  customerName?: string;
 }
 
 export interface ExitReceiptData extends EntryTicketData {
@@ -153,7 +156,9 @@ export function buildEntryTicketHtml(d: EntryTicketData): string {
     ${d.vehicleName ? `<div class="vehicle">${esc(d.vehicleName)}</div>` : ''}
     <div class="divider"></div>
     <div class="row"><span>Entrada:</span><span class="bold">${d.entryTime}</span></div>
-    ${d.fixedPrice != null ? `<div class="row"><span>Valor (fixo):</span><span class="bold">${new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(d.fixedPrice)}</span></div><div class="center small">Pagamento na saída</div>` : ''}
+    ${d.stayLine ? `<div class="center bold large" style="border:2px solid #000;padding:3px;margin:4px 0">${esc(d.stayLine)}</div>` : ''}
+    ${d.customerName ? `<div class="row"><span>Cliente:</span><span class="bold">${esc(d.customerName)}</span></div>` : ''}
+    ${d.fixedPrice != null && !d.stayLine ? `<div class="row"><span>Valor (fixo):</span><span class="bold">${new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(d.fixedPrice)}</span></div><div class="center small">Pagamento na saída</div>` : ''}
     ${d.ticketObservation ? `<div class="divider"></div><div class="center small">${esc(d.ticketObservation)}</div>` : ''}
     <div class="divider"></div>
     <div class="center small">Guarde este ticket</div>
@@ -196,6 +201,10 @@ function entryTicketFor(v: Vehicle, s: ParkingSettings): string {
     parkingPhone:      s.parkingPhone,
     ticketObservation: s.ticketObservation,
     fixedPrice:        s.pricing.chargeMode === 'fixed' ? s.pricing.fixedPrice : undefined,
+    stayLine:          v.stayType === 'pernoite' || v.stayType === 'diaria'
+      ? `${nomeEstadia(v.stayType).toUpperCase()} · ${formatCurrency(v.unitPrice ?? 0)} por ${v.stayType === 'pernoite' ? 'noite' : 'dia'}`
+      : undefined,
+    customerName:      v.customerName,
   });
 }
 
@@ -214,4 +223,69 @@ export function printEntryTickets(vs: Vehicle[], s: ParkingSettings): void {
     .map((v, i) => (i < vs.length - 1 ? `<div class="ticket-break">${entryTicketFor(v, s)}</div>` : entryTicketFor(v, s)))
     .join('');
   printHtml(html, s.print);
+}
+
+// ── Recibo (empresas) ─────────────────────────────────────────────────────────
+
+/**
+ * Recibo de pagamento: para empresas/clientes que precisam comprovar a despesa.
+ * Funciona para qualquer saída; em pernoite/diária detalha noites/diárias.
+ */
+export function buildReceiptHtml(v: Vehicle, s: ParkingSettings, formato: 'termica' | 'a4'): string {
+  const total = v.amountPaid ?? 0;
+  const entrada = formatDateTime(v.entryTime);
+  const saida = v.exitTime ? formatDateTime(v.exitTime) : '';
+  const especial = v.stayType === 'pernoite' || v.stayType === 'diaria';
+  const unidades = especial
+    ? (v.units ?? (v.exitTime ? contarUnidades(v.stayType!, new Date(v.entryTime), new Date(v.exitTime), s.stays.cutoff) : 1))
+    : 0;
+  const referente = especial
+    ? `${descreverUnidades(v.stayType, unidades)} de estacionamento (${nomeEstadia(v.stayType).toLowerCase()})`
+    : 'estacionamento de veículo';
+  const numero = formatTicket(v.dailyTicket);
+  const pagador = v.customerName?.trim()
+    ? `${esc(v.customerName)}${v.customerDoc ? `, CPF/CNPJ ${esc(v.customerDoc)}` : ''}`
+    : '______________________________';
+  const cidadeData = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'long' }).format(v.exitTime ? new Date(v.exitTime) : new Date());
+  const a4 = formato === 'a4';
+  const estilo = a4 ? 'font-size:12pt;line-height:1.6' : '';
+  return `
+    <div style="${estilo}">
+      <div class="center bold large">${esc(s.parkingName)}</div>
+      ${s.parkingCNPJ ? `<div class="center small">CNPJ: ${esc(s.parkingCNPJ)}</div>` : ''}
+      ${s.parkingAddress ? `<div class="center small">${esc(s.parkingAddress)}</div>` : ''}
+      ${s.parkingPhone ? `<div class="center small">Tel: ${esc(s.parkingPhone)}</div>` : ''}
+      <div class="divider"></div>
+      <div class="center xlarge" style="letter-spacing:2px">RECIBO</div>
+      ${numero ? `<div class="center small">Ticket Nº ${numero}</div>` : ''}
+      <div class="total">${formatCurrency(total)}</div>
+      <p style="margin:6px 0;text-align:${a4 ? 'justify' : 'left'}">
+        Recebemos de <b>${pagador}</b> a importância de <b>${formatCurrency(total)}</b>
+        (${esc(valorPorExtenso(total))}), referente a ${esc(referente)} do veículo
+        <b>${esc(formatPlate(v.plate))}</b>${v.vehicleName ? ` (${esc(v.vehicleName)})` : ''},
+        no período de ${entrada} a ${saida}.
+      </p>
+      <div class="divider"></div>
+      <div class="row"><span>Placa:</span><span class="bold">${esc(formatPlate(v.plate))}</span></div>
+      ${v.vehicleName ? `<div class="row"><span>Veículo:</span><span class="bold">${esc(v.vehicleName)}</span></div>` : ''}
+      <div class="row"><span>Entrada:</span><span class="bold">${entrada}</span></div>
+      <div class="row"><span>Saída:</span><span class="bold">${saida}</span></div>
+      ${especial ? `<div class="row"><span>${esc(nomeEstadia(v.stayType))}:</span><span class="bold">${descreverUnidades(v.stayType, unidades)} × ${formatCurrency(v.unitPrice ?? 0)}</span></div>` : ''}
+      <div class="row"><span>Total pago:</span><span class="bold">${formatCurrency(total)}</span></div>
+      ${v.notes ? `<div class="row"><span>Obs.:</span><span>${esc(v.notes)}</span></div>` : ''}
+      <div class="divider"></div>
+      <div class="center small">${esc(cidadeData)}</div>
+      <div style="margin-top:${a4 ? '48px' : '28px'};border-top:2px solid #000;text-align:center;padding-top:3px">
+        ${esc(s.parkingName)}
+      </div>
+    </div>
+  `;
+}
+
+/** Imprime o recibo na térmica (configuração do aparelho) ou em folha A4. */
+export function printReceipt(v: Vehicle, s: ParkingSettings, formato: 'termica' | 'a4'): void {
+  const print = formato === 'a4'
+    ? { ...s.print, paperSize: 'a4' as const, fontSize: 12 }
+    : s.print;
+  printHtml(buildReceiptHtml(v, s, formato), print);
 }

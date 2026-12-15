@@ -468,4 +468,34 @@ BEGIN
   END;
 END $$;
 
+-- ============================================================
+-- MIGRAÇÃO: pernoite e diária (2026-12)
+-- Cada veículo pode ser "normal" (tabela por hora), "pernoite" (cobra por
+-- noite: 1 a cada virada do horário, padrão 00:00, mínimo 1) ou "diaria"
+-- (cobra por dia no pátio — ex.: comércio local). Valor próprio por veículo
+-- e dados do cliente/empresa para o recibo. Seguro rodar mais de uma vez.
+-- ============================================================
+ALTER TABLE vehicles
+  ADD COLUMN IF NOT EXISTS stay_type     VARCHAR(10)   NOT NULL DEFAULT 'normal',
+  ADD COLUMN IF NOT EXISTS unit_price    DECIMAL(10,2),           -- valor por noite/diária deste veículo
+  ADD COLUMN IF NOT EXISTS customer_name VARCHAR(150),            -- cliente/empresa (recibo)
+  ADD COLUMN IF NOT EXISTS customer_doc  VARCHAR(20),             -- CPF/CNPJ (recibo)
+  ADD COLUMN IF NOT EXISTS notes         TEXT,
+  ADD COLUMN IF NOT EXISTS units         INTEGER;                 -- noites/diárias cobradas na saída
+
+DO $$
+BEGIN
+  ALTER TABLE vehicles ADD CONSTRAINT vehicles_stay_type_valido
+    CHECK (stay_type IN ('normal', 'pernoite', 'diaria'));
+EXCEPTION WHEN duplicate_object THEN
+  NULL;  -- já existia
+END $$;
+
+CREATE INDEX IF NOT EXISTS idx_vehicles_stay_type ON vehicles (stay_type) WHERE stay_type <> 'normal';
+
+ALTER TABLE parking_settings
+  ADD COLUMN IF NOT EXISTS overnight_price DECIMAL(10,2) NOT NULL DEFAULT 40,   -- padrão por noite
+  ADD COLUMN IF NOT EXISTS daily_price     DECIMAL(10,2) NOT NULL DEFAULT 30,   -- padrão por diária
+  ADD COLUMN IF NOT EXISTS stay_cutoff     VARCHAR(5)    NOT NULL DEFAULT '00:00';  -- horário de virada
+
 NOTIFY pgrst, 'reload schema';
