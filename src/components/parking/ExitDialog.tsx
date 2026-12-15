@@ -451,7 +451,7 @@ export function ExitDialog({
               <Button variant="outline" className="shrink-0" onClick={() => printReceipt(exitedVehicle, settings, 'a4')} title="Recibo em folha A4">
                 A4
               </Button>
-              <ReceiptPdfButton vehicle={exitedVehicle} settings={settings} size="default" className="shrink-0" />
+              <ReceiptPdfButton vehicle={exitedVehicle} settings={settings} size="default" className="shrink-0" prepare />
             </div>
             <div className="flex gap-2">
               <Button variant="outline" className="flex-1" onClick={handlePrint}>

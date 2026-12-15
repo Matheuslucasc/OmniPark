@@ -193,16 +193,18 @@ export function StaysPanel({ vehicles, settings, registerEntry, updateStay, onEx
           <h3 className="text-base font-semibold mb-2">Encerrados nos últimos 30 dias</h3>
           <div className="rounded-lg border divide-y">
             {encerrados.map(v => (
-              <div key={v.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 p-3 text-sm">
-                <div className="min-w-0 flex-1">
-                  <div className="font-mono font-bold">{formatPlate(v.plate)} <span className="font-sans font-normal text-muted-foreground">· {nomeEstadia(v.stayType)}</span></div>
-                  <div className="text-xs text-muted-foreground truncate">
-                    {v.customerName ? `${v.customerName} · ` : ''}saída {formatDateTime(v.exitTime!)}
-                    {v.units != null && ` · ${descreverUnidades(v.stayType, v.units)}`}
+              <div key={v.id} className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4 p-3 text-sm">
+                <div className="flex items-start justify-between gap-3 min-w-0 flex-1">
+                  <div className="min-w-0">
+                    <div className="font-mono font-bold">{formatPlate(v.plate)} <span className="font-sans font-normal text-muted-foreground">· {nomeEstadia(v.stayType)}</span></div>
+                    <div className="text-xs text-muted-foreground break-words">
+                      {v.customerName ? `${v.customerName} · ` : ''}saída {formatDateTime(v.exitTime!)}
+                      {v.units != null && ` · ${descreverUnidades(v.stayType, v.units)}`}
+                    </div>
                   </div>
+                  <div className="font-bold whitespace-nowrap">{formatCurrency(v.amountPaid ?? 0)}</div>
                 </div>
-                <div className="font-bold">{formatCurrency(v.amountPaid ?? 0)}</div>
-                <div className="flex gap-1">
+                <div className="flex gap-1 shrink-0">
                   <Button variant="outline" size="sm" onClick={() => printReceipt(v, settings, 'termica')}><FileText className="w-3.5 h-3.5 mr-1" />Recibo</Button>
                   <Button variant="outline" size="sm" onClick={() => printReceipt(v, settings, 'a4')}>A4</Button>
                   <ReceiptPdfButton vehicle={v} settings={settings} />

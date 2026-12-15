@@ -98,41 +98,49 @@ export async function gerarReciboPdf(v: Vehicle, s: ParkingSettings): Promise<Bl
   return pdf.output('blob');
 }
 
-export type ResultadoCompartilhar = 'compartilhado' | 'baixado' | 'cancelado' | 'precisa-toque';
-
-/**
- * Celular: abre o compartilhamento do aparelho (WhatsApp, e-mail…) com o PDF
- * ANEXADO. Computador (ou celular sem suporte): baixa o arquivo.
- * 'precisa-toque' = o navegador exige um novo toque para compartilhar; use
- * `compartilharArquivo(arquivo)` a partir de um botão.
- */
-export async function compartilharRecibo(v: Vehicle, s: ParkingSettings): Promise<{ resultado: ResultadoCompartilhar; arquivo: File }> {
+/** Gera o recibo já como arquivo (File) pronto para compartilhar/baixar. */
+export async function gerarArquivoRecibo(v: Vehicle, s: ParkingSettings): Promise<File> {
   const blob = await gerarReciboPdf(v, s);
-  const arquivo = new File([blob], nomeArquivoRecibo(v), { type: 'application/pdf' });
-  return { resultado: await compartilharArquivo(arquivo), arquivo };
+  return new File([blob], nomeArquivoRecibo(v), { type: 'application/pdf' });
 }
 
-export async function compartilharArquivo(arquivo: File): Promise<ResultadoCompartilhar> {
+/** O aparelho consegue compartilhar este arquivo (celular com Web Share)? */
+export function podeCompartilhar(arquivo: File): boolean {
   const nav = navigator as Navigator & { canShare?: (d: ShareData) => boolean };
-  const dados: ShareData = { files: [arquivo], title: arquivo.name.replace(/\.pdf$/, '') };
-  // Só no celular: no computador (Windows/Mac também têm "compartilhar") o
-  // esperado é BAIXAR o arquivo, não abrir a janela de compartilhamento.
-  if (ehCelular() && typeof nav.share === 'function' && nav.canShare?.(dados)) {
-    try {
-      await nav.share(dados);
-      return 'compartilhado';
-    } catch (e) {
-      const nome = (e as Error)?.name;
-      if (nome === 'AbortError') return 'cancelado';
-      if (nome === 'NotAllowedError') return 'precisa-toque';
-      // outro erro: cai para o download
-    }
+  return ehCelular() && typeof nav.share === 'function' && !!nav.canShare?.({ files: [arquivo] });
+}
+
+export type ResultadoCompartilhar =
+  | { tipo: 'compartilhado' }
+  | { tipo: 'cancelado' }
+  | { tipo: 'recusado'; motivo: string };
+
+/**
+ * Abre o compartilhamento do celular com o PDF ANEXADO (WhatsApp, e-mail…).
+ * IMPORTANTE: chame direto no toque do botão, com o arquivo JÁ gerado — o
+ * Android só permite compartilhar logo após o toque; se esperar gerar o PDF
+ * depois do toque, ele recusa (NotAllowedError).
+ */
+export async function compartilharArquivo(arquivo: File): Promise<ResultadoCompartilhar> {
+  try {
+    await navigator.share({ files: [arquivo], title: arquivo.name.replace(/\.pdf$/, '') });
+    return { tipo: 'compartilhado' };
+  } catch (e) {
+    const nome = (e as Error)?.name ?? '';
+    if (nome === 'AbortError') return { tipo: 'cancelado' };
+    const motivo = nome === 'NotAllowedError'
+      ? 'O celular não liberou o compartilhamento.'
+      : `O celular recusou o compartilhamento (${nome || 'erro'}: ${(e as Error)?.message ?? ''}).`;
+    return { tipo: 'recusado', motivo };
   }
+}
+
+/** Baixa o PDF (computador; no celular vai para Downloads). */
+export function baixarArquivo(arquivo: File): void {
   const url = URL.createObjectURL(arquivo);
   const a = document.createElement('a');
   a.href = url;
   a.download = arquivo.name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
-  return 'baixado';
 }
