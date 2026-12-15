@@ -257,3 +257,17 @@ export function parseValorBR(texto: string): number | null {
   if (!Number.isFinite(n) || n < 0) return null;
   return Math.round(n * 100) / 100; // mantém os centavos (não arredonda para real cheio)
 }
+
+/** ISO → valor de <input type="datetime-local"> no horário local ("2026-12-08T19:30"). */
+export function paraDatetimeLocal(iso: string | Date): string {
+  const d = new Date(iso);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+/** Valor de <input type="datetime-local"> (horário local) → ISO. Vazio/inválido → undefined. */
+export function deDatetimeLocal(valor: string): string | undefined {
+  if (!valor) return undefined;
+  const d = new Date(valor);
+  return Number.isNaN(d.getTime()) ? undefined : d.toISOString();
+}

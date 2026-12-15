@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Vehicle, ParkingSettings, StayFields } from '@/types/parking';
+import { Vehicle, ParkingSettings, StayFields, VehiclePatch } from '@/types/parking';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -8,7 +8,7 @@ import { PlateInput } from './PlateInput';
 import { StayFieldsForm, precoPadrao } from './StayFieldsForm';
 import {
   calcularEstadia, descreverUnidades, formatCurrency, formatDateTime, formatPlate,
-  formatTicket, isValidPlate, nomeEstadia,
+  formatTicket, isValidPlate, nomeEstadia, paraDatetimeLocal, deDatetimeLocal,
 } from '@/lib/parking-utils';
 import { printEntryTicket, printReceipt } from '@/lib/print';
 import { useToast } from '@/hooks/use-toast';
@@ -17,8 +17,8 @@ import { Moon, Sun, Plus, Pencil, Printer, LogOut, FileText, Car, Info } from 'l
 interface StaysPanelProps {
   vehicles: Vehicle[];
   settings: ParkingSettings;
-  registerEntry: (plate: string, vehicleName?: string, stay?: StayFields) => Promise<Vehicle> | Vehicle;
-  updateStay: (vehicleId: string, stay: Partial<StayFields>) => Promise<Vehicle>;
+  registerEntry: (plate: string, vehicleName?: string, stay?: StayFields, entryTime?: string) => Promise<Vehicle> | Vehicle;
+  updateStay: (vehicleId: string, patch: VehiclePatch) => Promise<Vehicle>;
   onExit: (vehicle: Vehicle) => void;
 }
 
@@ -52,34 +52,56 @@ export function StaysPanel({ vehicles, settings, registerEntry, updateStay, onEx
   const [nomeVeiculo, setNomeVeiculo] = useState('');
   const [stay, setStay] = useState<StayFields>({ stayType: 'pernoite', unitPrice: settings.stays.overnightPrice });
   const [salvando, setSalvando] = useState(false);
+  // Data/hora da entrada (permite retroativo: carro no pátio desde a semana passada)
+  const [entradaEm, setEntradaEm] = useState(paraDatetimeLocal(new Date()));
 
   const placaNorm = placa.toUpperCase().replace(/[^A-Z0-9]/g, '');
   const jaNoPatio = !editando ? noPatio.find(v => v.plate === placaNorm) : undefined;
 
+  // Carro que já está no pátio: o campo de entrada assume a entrada dele
+  useEffect(() => {
+    if (jaNoPatio) setEntradaEm(paraDatetimeLocal(jaNoPatio.entryTime));
+  }, [jaNoPatio?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const entradaIso = deDatetimeLocal(entradaEm);
+  const entradaFutura = !!entradaIso && new Date(entradaIso).getTime() > Date.now() + 60_000;
+  const previa = entradaIso && !entradaFutura && (stay.stayType === 'pernoite' || stay.stayType === 'diaria')
+    ? calcularEstadia(stay.stayType, new Date(entradaIso), new Date(), stay.unitPrice ?? 0, settings.stays.cutoff)
+    : null;
+  const entradaOriginal = editando ?? jaNoPatio;
+  const entradaMudou = !!entradaOriginal && !!entradaIso
+    && Math.abs(new Date(entradaIso).getTime() - new Date(entradaOriginal.entryTime).getTime()) >= 60_000;
+
   const abrirNova = () => {
     setEditando(null); setPlaca(''); setNomeVeiculo('');
     setStay({ stayType: 'pernoite', unitPrice: settings.stays.overnightPrice });
+    setEntradaEm(paraDatetimeLocal(new Date()));
     setAberto(true);
   };
   const abrirEdicao = (v: Vehicle) => {
     setEditando(v); setPlaca(v.plate); setNomeVeiculo(v.vehicleName ?? '');
     setStay({ stayType: v.stayType!, unitPrice: v.unitPrice, customerName: v.customerName, customerDoc: v.customerDoc, notes: v.notes });
+    setEntradaEm(paraDatetimeLocal(v.entryTime));
     setAberto(true);
   };
 
   const salvar = async () => {
+    if (!entradaIso || entradaFutura) {
+      toast({ title: 'Data/hora de entrada inválida', description: 'A entrada não pode ser no futuro.', variant: 'destructive' });
+      return;
+    }
     setSalvando(true);
     try {
       if (editando) {
-        await updateStay(editando.id, stay);
+        await updateStay(editando.id, { ...stay, ...(entradaMudou ? { entryTime: entradaIso } : {}) });
         toast({ title: stay.stayType === 'normal' ? 'Voltou para cobrança normal' : `${nomeEstadia(stay.stayType)} atualizado` });
       } else if (jaNoPatio) {
         // Carro que já estava no pátio vira pernoite/diária, contando desde a entrada
-        await updateStay(jaNoPatio.id, stay);
-        toast({ title: `${formatPlate(jaNoPatio.plate)} agora é ${nomeEstadia(stay.stayType).toLowerCase()}`, description: `Contando desde a entrada (${formatDateTime(jaNoPatio.entryTime)}).` });
+        await updateStay(jaNoPatio.id, { ...stay, ...(entradaMudou ? { entryTime: entradaIso } : {}) });
+        toast({ title: `${formatPlate(jaNoPatio.plate)} agora é ${nomeEstadia(stay.stayType).toLowerCase()}`, description: `Contando desde ${formatDateTime(entradaIso)}.` });
       } else {
         if (!isValidPlate(placaNorm)) { toast({ title: 'Placa inválida', variant: 'destructive' }); return; }
-        const v = await registerEntry(placaNorm, nomeVeiculo, stay);
+        const v = await registerEntry(placaNorm, nomeVeiculo, stay, entradaIso);
         toast({ title: `${nomeEstadia(stay.stayType)} registrado`, description: `Ticket Nº ${formatTicket(v.dailyTicket)} — use "Ticket" para imprimir.` });
       }
       setAberto(false);
@@ -91,7 +113,7 @@ export function StaysPanel({ vehicles, settings, registerEntry, updateStay, onEx
     }
   };
 
-  const podeSalvar = editando || jaNoPatio || isValidPlate(placaNorm);
+  const podeSalvar = !!(editando || jaNoPatio || isValidPlate(placaNorm)) && !entradaFutura;
 
   return (
     <div className="space-y-5">
@@ -217,6 +239,23 @@ export function StaysPanel({ vehicles, settings, registerEntry, updateStay, onEx
               </>
             )}
             <StayFieldsForm value={stay} onChange={setStay} defaults={settings.stays} allowNormal={!!editando} showNotes />
+            <div className="space-y-1">
+              <label htmlFor="stay-entry" className="text-sm font-medium block">Entrada em</label>
+              <Input
+                id="stay-entry"
+                type="datetime-local"
+                value={entradaEm}
+                max={paraDatetimeLocal(new Date())}
+                onChange={(e) => setEntradaEm(e.target.value)}
+              />
+              <p className={entradaFutura ? 'text-xs text-destructive' : 'text-xs text-muted-foreground'}>
+                {entradaFutura
+                  ? 'A entrada não pode ser no futuro.'
+                  : previa
+                    ? `Desde ${formatDateTime(entradaIso!)}: ${descreverUnidades(stay.stayType, previa.unidades)} × ${formatCurrency(stay.unitPrice ?? 0)} = ${formatCurrency(previa.total)} até agora.`
+                    : 'Pode ser uma data passada (ex.: carro no pátio desde a semana passada).'}
+              </p>
+            </div>
             <Button className="w-full" onClick={salvar} disabled={!podeSalvar || salvando}>
               {salvando ? 'Salvando…' : editando ? 'Salvar alterações' : jaNoPatio ? 'Transformar em estadia especial' : 'Registrar entrada'}
             </Button>

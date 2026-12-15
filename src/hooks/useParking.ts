@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useLocalStorage } from './useLocalStorage';
-import { Vehicle, ParkingSettings, ParkingStats, DEFAULT_SETTINGS, HistoryFilters, StayFields } from '@/types/parking';
+import { Vehicle, ParkingSettings, ParkingStats, DEFAULT_SETTINGS, HistoryFilters, StayFields, VehiclePatch } from '@/types/parking';
 import { calculateParkingFee, generateId, isToday, normalizePricing } from '@/lib/parking-utils';
 import { hasDB, supabase } from '@/lib/supabase';
 import { rowToVehicle, rowToSettings, SETTINGS_ROW_ID, VehicleAlreadyExitedError, dbFetchVehicles, dbInsertVehicle, dbUpdateVehicleExit, dbUpdateVehicleStay, dbDeleteVehicle, dbFetchSettings, dbUpsertSettings } from '@/lib/db';
@@ -164,19 +164,28 @@ export function useParking({ onRemoteEntry }: UseParkingOptions = {}) {
 
   // ── Actions ──────────────────────────────────────────────────────────────────
 
-  const registerEntry = useCallback(async (plate: string, vehicleName?: string, stay?: StayFields): Promise<Vehicle> => {
+  /**
+   * Registra uma entrada. `entryTime` (ISO) permite entrada RETROATIVA — ex.: um
+   * carro que está no pátio desde a semana passada. Nunca no futuro.
+   */
+  const registerEntry = useCallback(async (plate: string, vehicleName?: string, stay?: StayFields, entryTime?: string): Promise<Vehicle> => {
     const normalized = plate.toUpperCase().replace(/[^A-Z0-9]/g, '');
     // Número sequencial do dia: maior número de hoje + 1 (zera à meia-noite).
     // Usa o máximo (e não a contagem) para não colidir se algum registro do dia
     // for excluído.
+    const entrada = entryTime ? new Date(entryTime) : new Date();
+    if (Number.isNaN(entrada.getTime())) throw new Error('Data/hora de entrada inválida.');
+    if (entrada.getTime() > Date.now() + 60_000) throw new Error('A entrada não pode ser no futuro.');
+    // Nº do dia da ENTRADA (no banco quem numera é o próprio banco)
+    const mesmoDia = (d: Date) => d.toDateString() === entrada.toDateString();
     const ticketsHoje = vehicles
-      .filter(v => isToday(new Date(v.entryTime)))
+      .filter(v => mesmoDia(new Date(v.entryTime)))
       .map(v => v.dailyTicket ?? 0);
     const dailyTicket = Math.max(0, ...ticketsHoje) + 1;
     const draft: Omit<Vehicle, 'id'> = {
       plate:       normalized,
       vehicleName: vehicleName?.trim() || undefined,
-      entryTime:   new Date().toISOString(),
+      entryTime:   entrada.toISOString(),
       status:      'parked',
       dailyTicket,
       ...(stay && stay.stayType !== 'normal' ? stay : {}),
@@ -237,9 +246,14 @@ export function useParking({ onRemoteEntry }: UseParkingOptions = {}) {
   }, [vehicles, settings.pricing]);
 
   /** Transforma um veículo do pátio em pernoite/diária, ou edita valor/cliente. */
-  const updateStay = useCallback(async (vehicleId: string, stay: Partial<StayFields>): Promise<Vehicle> => {
+  const updateStay = useCallback(async (vehicleId: string, stay: VehiclePatch): Promise<Vehicle> => {
     const target = vehicles.find(v => v.id === vehicleId && v.status === 'parked');
     if (!target) throw new VehicleAlreadyExitedError();
+    if (stay.entryTime) {
+      const t = new Date(stay.entryTime).getTime();
+      if (Number.isNaN(t)) throw new Error('Data/hora de entrada inválida.');
+      if (t > Date.now() + 60_000) throw new Error('A entrada não pode ser no futuro.');
+    }
     if (hasDB()) {
       const updated = await dbUpdateVehicleStay(vehicleId, stay);
       setVehicles(prev => prev.map(v => v.id === vehicleId ? updated : v));

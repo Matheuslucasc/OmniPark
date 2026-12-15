@@ -25,6 +25,9 @@ export interface Vehicle extends Partial<StayFields> {
   units?: number;       // noites/diárias cobradas (gravado na saída)
 }
 
+/** Alteração de um veículo no pátio: dados da estadia e/ou a hora de entrada (retroativa). */
+export type VehiclePatch = Partial<StayFields> & { entryTime?: string };
+
 /** Padrões de pernoite/diária (cada veículo pode ter o próprio valor). */
 export interface StaySettings {
   overnightPrice: number; // valor padrão por noite

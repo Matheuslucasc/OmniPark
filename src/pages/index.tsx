@@ -89,8 +89,8 @@ const Index = () => {
   };
 
   // Registra a entrada e, se veio da câmera, grava a correção (OCR x confirmado).
-  const registerEntryWithLog = async (plate: string, vehicleName?: string, stay?: StayFields) => {
-    const vehicle = await registerEntry(plate, vehicleName, stay);
+  const registerEntryWithLog = async (plate: string, vehicleName?: string, stay?: StayFields, entryTime?: string) => {
+    const vehicle = await registerEntry(plate, vehicleName, stay, entryTime);
     if (ocrPlate) {
       dbLogCorrection(ocrPlate, vehicle.plate, plateImageUrl, readCameraId)
         .catch(e => console.error('[OmniPark] Falha ao registrar correção:', e));

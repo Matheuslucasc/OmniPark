@@ -1,5 +1,5 @@
 import { supabase } from './supabase';
-import type { Vehicle, ParkingSettings, PricingSettings, CameraConfig, StayFields, StayType } from '@/types/parking';
+import type { Vehicle, ParkingSettings, PricingSettings, CameraConfig, StayFields, StayType, VehiclePatch } from '@/types/parking';
 import { DEFAULT_SETTINGS } from '@/types/parking';
 
 // ── Helpers de tarifa (comuns a parking_settings e price_modules) ─────────────
@@ -167,10 +167,12 @@ export async function dbUpdateVehicleExit(
 }
 
 /** Define/edita os dados de pernoite/diária de um veículo no pátio. */
-export async function dbUpdateVehicleStay(id: string, stay: Partial<StayFields>): Promise<Vehicle> {
+export async function dbUpdateVehicleStay(id: string, patch: VehiclePatch): Promise<Vehicle> {
   if (!supabase) throw new Error('Supabase não configurado');
+  const { entryTime, ...stay } = patch;
+  const row = { ...stayToRow(stay), ...(entryTime ? { entry_time: entryTime } : {}) };
   const { data, error } = await gravarComColunasOpcionais<Record<string, unknown>>(
-    stayToRow(stay), [],
+    row, [],
     (body) => supabase!.from('vehicles').update(body).eq('id', id).eq('status', 'parked').select().maybeSingle(),
   );
   if (error) throw error;
